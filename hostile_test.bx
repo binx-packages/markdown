@@ -57,6 +57,25 @@ fn cases(n: Int) -> List[Case] {
     Case("braces", "# a \{.b \n".repeat(n)),
     Case("wikilinks", "[[a|".repeat(n)),
     Case("emoji", ":a:b".repeat(n)),
+
+    // What the settings add, one after the other
+    Case("notes in their sentence that never end", "^[a".repeat(n)),
+    Case("notes in their sentence", "^[a] ".repeat(n)),
+    Case("notes in notes", "^[a ".repeat(n) + "]".repeat(n)),
+    Case("formulas of LaTeX that never end", "\\(a \\[".repeat(n)),
+    Case("code with attributes", "`a`\{.b".repeat(n) + "}"),
+    Case("quotes between two lines", lines(n / 100, fn(i) => ">".repeat(i % 60 + 3) + "\n")),
+    Case("directives", lines(n / 100, fn(i) => ":".repeat(i % 60 + 3) + " a\n")),
+    Case("directives that never end", "::: a\n".repeat(n / 4)),
+    Case("tags with Markdown", "<div markdown=1>\n".repeat(n / 8)),
+    Case("ends of tags", "<div markdown=1>\n</p>\n</div>\n".repeat(n / 16)),
+    Case("drawings that never end", "+---+\n| a |\n".repeat(n / 8) + "x"),
+    Case("a drawing with one long line", "+" + "-".repeat(n) + "+\n" + "| a\n".repeat(n / 4)),
+    Case("a wide drawing", "+-".repeat(n / 40) + "+\n" + ("| ".repeat(n / 40) + "|\n" + "+-".repeat(n / 40) + "+\n").repeat(20)),
+    Case("a high drawing", "+---+\n" + "| a |\n+---+\n".repeat(n / 12)),
+    Case("a drawing without corners", "+-".repeat(n / 40) + "+\n" + ("| ".repeat(n / 40) + "|\n").repeat(40)),
+    Case("small print", "-# a\n".repeat(n / 4)),
+    Case("titles", "% a\n".repeat(n / 4)),
   ]
 }
 

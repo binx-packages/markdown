@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Writes markdown_tables.bx: python3 tools/tables.py <folder>
 
-The folder holds CaseFolding.txt and UnicodeData.txt (the Unicode Character
-Database, https://www.unicode.org/Public/17.0.0/ucd/) and emoji.json (GitHub's
+The folder holds CaseFolding.txt, UnicodeData.txt and EastAsianWidth.txt (the
+Unicode Character Database, https://www.unicode.org/Public/17.0.0/ucd/) and
+emoji.json (GitHub's
 gemoji, https://github.com/github/gemoji/blob/master/db/emoji.json). HTML's
 named characters come from Python's own html.entities.
 """
@@ -28,6 +29,8 @@ HEAD = """/*
     FOLD      capitals to small letters: `first last step small 0 0`, where
               `small` is the first one's; step 0 is for one that becomes up
               to three letters
+    WIDTHS    characters that aren't one column wide: `first last columns`,
+              where it's 0 for an accent of its own and 2 for `日`
 */
 
 """
@@ -108,6 +111,30 @@ fold = [r for _, r in sorted(records)]
 for one_, two in zip(fold, fold[1:]):
     assert one_[6:11] < two[:5], (one_, two)
 
+# ---------------------------------------------------------------- widths
+
+columns = {}
+for line in (folder / "EastAsianWidth.txt").read_text().splitlines():
+    line = line.split("#")[0].strip()
+    if line:
+        where, kind = [x.strip() for x in line.split(";")[:2]]
+        if kind in "WF":
+            first, _, last = where.partition("..")
+            for cp in range(int(first, 16), int(last or first, 16) + 1):
+                columns[cp] = 2
+for line in (folder / "UnicodeData.txt").read_text().splitlines():
+    f = line.split(";")
+    cp = int(f[0], 16)
+    if cp >= 128 and cp != 0xAD and (f[2] in ("Mn", "Me", "Cf") or 0x1160 <= cp <= 0x11FF):
+        columns[cp] = 0
+spans = []
+for cp, kind in sorted(columns.items()):
+    if spans and spans[-1][1] == cp - 1 and spans[-1][2] == kind:
+        spans[-1][1] = cp
+    else:
+        spans.append([cp, cp, kind])
+widths = [f"{a:05x} {b:05x} {k}" for a, b, k in spans]
+
 # Every table starts with a line break, so a record is what's between two.
 text = HEAD
 for name, lines in [
@@ -115,7 +142,8 @@ for name, lines in [
     ("EMOJI", [""] + smileys),
     ("PUNCT", punct),
     ("FOLD", fold),
+    ("WIDTHS", widths),
 ]:
     text += table(name, lines)
 out.write_text(text.rstrip("\n") + "\n")
-print(len(names), len(smileys), len(punct), len(fold))
+print(len(names), len(smileys), len(punct), len(fold), len(widths))

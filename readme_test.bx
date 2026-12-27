@@ -77,6 +77,54 @@ fn test_ids_and_front_matter() {
   assert_eq(markdown.format("[menu]\n\n[menu]: /menu"), "[menu](/menu)\n")
 }
 
+fn person(text: String, at: Int) -> markdown.Found? {
+  var end = at + 1
+  while end < text.len() and text.byte(end) >= 97 and text.byte(end) <= 122 {
+    end++
+  }
+  if end == at + 1 {
+    return none
+  }
+  let name = text.slice(at + 1, end)
+  markdown.Found(end, markdown.Node(kind: markdown.Link, url: "/people/{name}", children: [markdown.words("@{name}")]))
+}
+
+fn details(title: String, body: String) -> markdown.Node {
+  markdown.group([
+    markdown.raw("<details>\n<summary>" + http.escape(title) + "</summary>\n"),
+    markdown.parse(body).root(),
+    markdown.raw("</details>\n"),
+  ])
+}
+
+fn test_your_own_syntax() -> ! {
+  let marks = markdown.Options(marks: [markdown.Mark("@", person)])
+  assert_eq(marks.html("Merci **@ana** !"), "<p>Merci <strong><a href=\"/people/ana\">@ana</a></strong> !</p>\n")
+  assert_eq(marks.html("`@ana` \\@ana"), "<p><code>@ana</code> @ana</p>\n")
+  let blocks = markdown.Options(blocks: [markdown.Block("???", "???", details)])
+  assert_eq(blocks.html("??? Allergènes\nLait, *noix*\n???"), between("Lait, *noix*\\n???\")\n```\n\n```html\n", "```"))
+}
+
+fn test_a_drawn_table() -> ! {
+  let drawing = between("when a word gets longer:\n\n```markdown\n", "```")
+  let set = markdown.Options(grid_tables: true)
+  assert_eq(set.format(drawing), drawing)
+  assert_eq(set.html(drawing).contains("<td align=\"right\">5 $</td>"), true)
+  assert_eq(set.html(drawing).contains("<td colspan=\"2\">Taxes en sus</td>"), true)
+}
+
+fn test_places_and_xml() -> ! {
+  let doc = markdown.parse("Le menu\n[est ici](/menu)")
+  let place = doc.place(doc.links()[0])
+  assert_eq("{place.line}:{place.column} {place.end_line}:{place.end_column}", "2:1 2:16")
+  assert_eq(markdown.parse("Un *latte*").xml(), between("```xml\n", "```"))
+}
+
+fn test_used_many_times() {
+  let comments = markdown.with(markdown.Options(emoji: true, link_rel: "nofollow"))
+  assert_eq(comments.html(":coffee: [a](/b)"), "<p>☕ <a href=\"/b\" rel=\"nofollow\">a</a></p>\n")
+}
+
 // Every setting has a line in the README, with its name.
 fn test_every_setting_is_there() -> ! {
   let readme = fs.read("README.md")

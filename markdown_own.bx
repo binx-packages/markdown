@@ -1,0 +1,198 @@
+/*
+  markdown_own.bx: what a program adds to the language: marks in a sentence,
+  such as `@ana`, and blocks between two lines, such as `???`. An inner part
+  of the markdown package: use `import markdown`.
+
+  The program's functions can't run inside the steps that only calculate. So
+  before `inlines`, `found` asks them about each place where a mark may start,
+  and gives the places as numbers; the blocks' text goes to them afterwards,
+  when the tree is made. Who adds nothing pays for one comparison.
+
+  Contents:
+    - the program's blocks, as numbers
+    - the marks that a text has
+*/
+
+import markdown
+import markdown_flat.{CELL, DT, END, FOOT, HEADING, KIND, O_FOUND, O_RULES, PARA, START, SUBTEXT, WIDTH}
+import markdown_inlines.{AT_MINE}
+
+// ================================================================ the program's blocks, as numbers
+
+/*
+  The first and last mark of each block, for `blocks`: how many blocks, then
+  for each how many bytes its start has, the bytes, and the same for its end.
+*/
+fn rule_numbers(rules: List[markdown.Block]) -> List[Int] {
+  var out = [rules.len()]
+  for rule in rules {
+    for text in [rule.start, rule.end] {
+      out.push(text.len())
+      for k in 0..text.len() {
+        out.push(text.byte(k))
+      }
+    }
+  }
+  out
+}
+
+// Does the text at `i` have the bytes that `o` has from `at` on?
+@noinline
+private fn is_there(s: String, i: Int, end: Int, o: List[Int], at: Int) -> Bool {
+  if end - i < o[at] {
+    return false
+  }
+  for k in 0..o[at] {
+    if s.byte(i + k) != o[at + 1 + k] {
+      return false
+    }
+  }
+  true
+}
+
+// Which block starts at `i`, << 32, and how long its mark is; or 0. The
+// first that fits wins, and an empty mark starts nothing.
+@noinline
+fn rule_starts(s: String, i: Int, end: Int, o: List[Int]) -> Int {
+  var at = o[O_RULES] + 1
+  for which in 0..o[o[O_RULES]] {
+    if o[at] > 0 and is_there(s, i, end, o, at) {
+      return which << 32 | o[at]
+    }
+    at += o[at] + 1
+    at += o[at] + 1
+  }
+  0
+}
+
+// Is this the block's last line? Without a mark for its end, it goes on to
+// an empty line.
+@noinline
+fn rule_ends(s: String, i: Int, end: Int, o: List[Int], which: Int) -> Bool {
+  var at = o[O_RULES] + 1
+  for _ in 0..which {
+    at += o[at] + 1
+    at += o[at] + 1
+  }
+  at += o[at] + 1
+  if o[at] == 0 {
+    return i == end
+  }
+  if not is_there(s, i, end, o, at) {
+    return false
+  }
+  var k = i + o[at]
+  while k < end and (s.byte(k) == 32 or s.byte(k) == 9) {
+    k++
+  }
+  k == end
+}
+
+// ================================================================ the marks that a text has
+
+// What the marks start with, as `rule_numbers` gives the blocks'.
+private fn mark_numbers(marks: List[markdown.Mark]) -> List[Int] {
+  var out = [marks.len()]
+  for mark in marks {
+    out.push(mark.start.len())
+    for k in 0..mark.start.len() {
+      out.push(mark.start.byte(k))
+    }
+  }
+  out
+}
+
+/*
+  The next place from `i` on where one of the marks from `which` on stands,
+  << 16, and which it is; or -1. After the first place, every mark counts.
+*/
+@noinline
+private fn next_mark(s: String, i: Int, end: Int, marks: List[Int], which: Int) -> Int {
+  var from = which
+  for k in i..end {
+    var at = 1
+    for m in 0..marks[0] {
+      if m >= from and marks[at] > 0 and is_there(s, k, end, marks, at) {
+        return k << 16 | m
+      }
+      at += marks[at] + 1
+    }
+    from = 0
+  }
+  -1
+}
+
+// The marks of a text: where each starts and ends, as numbers for `inlines`
+// at the end of `o`, and the node that the program made of it.
+type Marks {
+  numbers: List[Int]
+  nodes: List[markdown.Node]
+}
+
+fn found(s: String, b: List[Int], before: List[Int], marks: List[markdown.Mark]) -> Marks {
+  let starts = mark_numbers(marks)
+  var o = before
+  for mark in marks {
+    if mark.start != "" and o[mark.start.byte(0)] < AT_MINE {
+      o[mark.start.byte(0)] += AT_MINE
+    }
+  }
+
+  var places: List[Int] = []
+  var nodes: List[markdown.Node] = []
+  var c = 0
+  while c < b[b.len() - FOOT] {
+    let kind = b[c + KIND]
+    if kind == PARA or kind == HEADING or kind == CELL or kind == DT or kind == SUBTEXT {
+      let from = b[c + START]
+      let to = b[c + END]
+      var next = next_mark(s, from, to, starts, 0)
+      let text = next < 0 ? "" : s.slice(from, to)
+      while next >= 0 {
+        let at = next >> 16
+        let which = next & 0xFFFF
+        let read = marks[which].read
+        match read(text, at - from) {
+          some(one) -> {
+            let end = from + one.end
+            if end <= at or end > to {
+              panic("a mark's `read` gave the end {one.end}, but it started at {at - from} in a text of {to - from} bytes")
+            }
+            places.push(at)
+            places.push(end)
+            nodes.push(one.node)
+            next = next_mark(s, end, to, starts, 0)
+          }
+          none -> {
+            next = next_mark(s, at, to, starts, which + 1)
+          }
+        }
+      }
+    }
+    c += WIDTH
+  }
+
+  o[O_FOUND] = o.len()
+  o.push(places.len() / 2)
+  for x in places {
+    o.push(x)
+  }
+  Marks(o, nodes)
+}
+
+// Which of the found marks starts at `i`, or -1.
+@noinline
+fn found_at(o: List[Int], i: Int) -> Int {
+  let first = o[O_FOUND] + 1
+  var low = 0
+  var high = o[o[O_FOUND]]
+  while low < high {
+    let middle = (low + high) / 2
+    if o[first + 2 * middle] < i {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  low < o[o[O_FOUND]] and o[first + 2 * low] == i ? low : -1
+}

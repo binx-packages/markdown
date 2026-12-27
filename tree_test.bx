@@ -50,7 +50,7 @@ fn test_what_a_tree_holds() {
   assert_eq(top[0].level, 1)
   assert_eq(top[2].language, "php main.php")
   assert_eq(top[2].text, "echo 1;\n")
-  assert_eq(top[2].line, 5)
+  assert_eq(doc.place(top[2]).line, 5)
   assert_eq(top[3].children[0].checked ?? false, true)
   assert_eq(top[3].children[1].checked ?? true, false)
   assert_eq(top[4].children[0].header, true)

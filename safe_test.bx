@@ -81,6 +81,23 @@ let ATTACKS = [
   "> [!NOTE] <script>alert(1)</script>\n> x",
   "$<script>$ $$\n<script>\n$$",
   "| <script> |\n| --- |\n| <script> |",
+
+  // Each syntax that a setting adds
+  "<div onclick=\"alert(1)\" markdown=\"1\">\nx\n</div>",
+  "<form action=\"javascript:alert(1)\" markdown=\"1\">\n<b onclick=alert(1)>\n</form>",
+  "<details open ontoggle=alert(1) markdown=1>\n\n<script>alert(1)</script>\n\n</details>",
+  "> - <section style=x markdown='block'>\n>   x\n>   </section>",
+  "::: note\" onclick=\"alert(1)\n<script>\n:::",
+  "::: <script> \{onclick=alert(1) .a\"onclick=b}\nx\n:::",
+  ">>> [!NOTE] <script>alert(1)</script>\n<script>\n>>>",
+  "a^[<script>alert(1)</script> [x](javascript:alert(1))]",
+  "-# <script>alert(1)</script>",
+  "% <script>alert(1)</script>\nx",
+  "\\(<script>\\) \\[<script>\\]",
+  "`x`\{onclick=alert(1) title=\"a&quot; onclick=b\"}",
+  "```x \{onclick=alert(1) .a\"onclick=b}\n<script>\n```",
+  "+-----------------------------+\n| <script>alert(1)</script>   |\n+-----------------------------+",
+  "+-----------------------------+\n| <div onclick=x markdown=1>  |\n| [x](javascript:alert(1))    |\n| </div>                      |\n+-----------------------------+",
 ]
 
 fn test_nothing_runs() {
@@ -98,6 +115,29 @@ fn test_nothing_runs() {
       assert_eq(danger(set.html(doc.markdown())), "")
       assert_eq(danger(doc.toc()), "")
     }
+  }
+}
+
+// The same pieces in any order: 3,000 texts, the same ones every time.
+fn test_nothing_runs_in_any_order() {
+  let joins = ["", "\n", "\n\n", " ", "\n> ", "\n- ", "\n  ", "\\", "`", "[", "](", "|"]
+  var set = markdown.everything()
+  var next = 7
+  for i in 0..3000 {
+    var text = ""
+    for _ in 0..3 {
+      next = (next * 1_103_515_245 + 12_345) % 2_147_483_648
+      let attack = ATTACKS[next / 65_536 % ATTACKS.len()]
+      let from = next / 7 % 5 == 0 ? next / 65_536 % 9 : 0
+      let part = attack.to_bytes()
+      text += part.slice(from < part.len() ? from : 0, part.len()).to_string() ?? ""
+      text += joins[next / 4_096 % joins.len()]
+    }
+    set.raw_html = i % 2 == 0 ? markdown.Escape : markdown.Remove
+    assert_eq(danger(set.html(text)), "")
+    let doc = set.parse(text)
+    assert_eq(danger(doc.map(fn(n) => n).html()), "")
+    assert_eq(danger(set.html(doc.markdown())), "")
   }
 }
 

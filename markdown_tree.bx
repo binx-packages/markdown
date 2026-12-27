@@ -17,22 +17,28 @@ import markdown_flat.{
   ALERT,
   AUTO,
   B,
+  BOX,
   C,
   CELL,
   CHAR,
   CODE,
   CODED,
+  CODED_MORE,
   D,
   DD,
   DEL,
   DIRTY,
+  DIV,
   DL,
   DT,
   EM,
   END,
   FACE,
   FOOT,
+  GCELL,
   GONE,
+  GROW,
+  GTABLE,
   HARD,
   HEADING,
   HTML,
@@ -51,10 +57,14 @@ import markdown_flat.{
   MATH,
   MATHS,
   MATHS_WIDE,
+  MINE,
   NAMED,
   NOTE,
   NOTE_REF,
+  NOTHING,
+  OWN,
   O_DEPTH,
+  O_FOUND,
   O_IMAGES,
   O_NAMES,
   O_RAW,
@@ -63,6 +73,7 @@ import markdown_flat.{
   PIECE,
   QUOTE,
   QUOTED,
+  REF,
   ROW,
   RULE,
   SAFE,
@@ -73,6 +84,7 @@ import markdown_flat.{
   STOP,
   STRONG,
   SUB,
+  SUBTEXT,
   SUP,
   TABLE,
   TAG,
@@ -81,11 +93,12 @@ import markdown_flat.{
   WIDTH,
   WWW,
 }
-import markdown_html.{is_safe, next_part, part_end, part_equal, utf8}
+import markdown_blocks.{name_end, tag_end}
+import markdown_html.{is_filtered, is_safe, next_part, part_end, part_equal, utf8}
 import markdown_inlines.{AT_FIRST, AT_REFS}
 import markdown_read.{Flat, Prepared, guard, id_of, prepare, with_contents, with_ids}
 import markdown_tables.{EMOJI, ENTITIES}
-import markdown_text.{line_starts, unescaped, without_tags}
+import markdown_text.{after_fence, before_signs, ticks_after, ticks_before, unescaped, without_tags}
 
 // ================================================================ a tree from blocks and pieces
 
@@ -104,28 +117,9 @@ private fn text_of(bytes: List[Byte]) -> String {
 // What `Reader` reads next.
 type Reader {
   f: Flat
-  lines: List[Int]
   trusted: Bool
   set: markdown.Options
   names: List[String]
-
-  // How many lines were cut off before the text.
-  before: Int
-
-  // The line of the text that has the byte `at`.
-  private fn line(self, at: Int) -> Int {
-    var low = 0
-    var high = self.lines.len()
-    while low < high {
-      let middle = (low + high) / 2
-      if self.lines[middle] <= at {
-        low = middle + 1
-      } else {
-        high = middle
-      }
-    }
-    low + self.before
-  }
 
   private fn cut(self, from: Int, to: Int) -> String {
     self.f.text.slice(from, to)
@@ -148,7 +142,7 @@ type Reader {
     out
   }
 
-  // The lines of code, HTML or a formula.
+  // The lines of code, HTML, a formula or a block of the program's.
   private fn code(self, c: Int) -> String {
     let b = self.f.blocks
     let base = b[b.len() - FOOT]
@@ -161,28 +155,117 @@ type Reader {
     parts.join("")
   }
 
-  private fn block(self, c: Int) -> markdown.Node {
+  // Where a block starts, and where its own text ends; -1 for one that ends
+  // with what's inside it.
+  private fn start(self, c: Int) -> Int {
     let b = self.f.blocks
     let kind = b[c + KIND]
     let base = b[b.len() - FOOT]
-    var node = markdown.Node(kind: markdown.Paragraph)
-
-    if kind >= PARA and kind != TABLE {
-      let at = kind == CODE and b[c + D] > 0 ? b[c + A] : b[c + START]
-      let lines = kind == CODE or kind == HTML or kind == MATH
-      let first = lines and not (kind == CODE and b[c + D] > 0)
-      node.line = first and b[c + END] > b[c + START] ? self.line(b[base + at]) : self.line(at)
-      if kind == MATH {
-        node.line -= 1
-      }
-    } else if kind != TABLE {
-      node.children = self.blocks(c + WIDTH, b[c + LAST])
-      node.line = node.children.len() > 0 ? node.children[0].line : 0
+    if kind == CODE {
+      let first = b[base + b[c + START]]
+      return b[c + A] == 0 ? first : before_signs(self.f.text, b[c + A], 0)
     }
+    if kind == HEADING {
+      return before_signs(self.f.text, b[c + START], 35)
+    }
+    if kind == SUBTEXT {
+      return before_signs(self.f.text, b[c + START], 35) - 1
+    }
+    (
+      kind == HTML ? b[c + B]
+      : kind == MATH ? b[c + A]
+      : kind == OWN ? b[c + D]
+      : kind == TABLE ? b[c + WIDTH + START]
+      : b[c + START]
+    )
+  }
+
+  // Where its own text ends; -1 for one that ends with what's inside it.
+  private fn end(self, c: Int) -> Int {
+    let b = self.f.blocks
+    let s = self.f.text
+    let kind = b[c + KIND]
+    let base = b[b.len() - FOOT]
+    if kind == CODE or kind == HTML or kind == MATH or kind == OWN {
+      let start = self.start(c)
+      let some = b[c + END] > b[c + START]
+      let last = some ? b[base + b[c + END] - 2] - 1 : start
+      var end = last > s.len() ? s.len() : last
+      while end > start + 1 and s.byte(end - 1) == 10 {
+        end--
+      }
+      if kind == HTML {
+        return end
+      }
+      if kind == MATH {
+        return after_fence(s, end, 36, 2)
+      }
+      if kind == OWN {
+        let close = self.set.blocks[b[c + A]].end
+        let after = close == "" ? end : self.line_after(end, close)
+        return some or after > end ? after : b[c + C]
+      }
+      if b[c + A] == 0 {
+        return end
+      }
+      let sign = s.byte(start)
+      let after = after_fence(s, end, sign, ticks_of(s, start, sign))
+      return some or after > end ? after : self.line_end(start)
+    }
+    if kind == HEADING {
+      return b[c + END] < b[c + START] ? b[c + START] : self.under(c)
+    }
+    if kind == RULE or (kind < PARA and b[c + LAST] == c + WIDTH and kind != GCELL) {
+      return self.line_end(b[c + START])
+    }
+    (kind >= PARA and kind != TABLE) or kind == GTABLE ? b[c + END] : -1
+  }
+
+  // A heading's end: the line's, with the `##` that may close it, or the end
+  // of the line of `=` or `-` under it.
+  private fn under(self, c: Int) -> Int {
+    let b = self.f.blocks
+    let end = self.line_end(b[c + START])
+    if self.start(c) < b[c + START] {
+      return end
+    }
+    let last = b[c + END]
+    let equal = after_fence(self.f.text, last, 61, 1)
+    equal > last ? equal : after_fence(self.f.text, last, 45, 1)
+  }
+
+  private fn line_end(self, at: Int) -> Int {
+    let s = self.f.text
+    var end = at
+    while end < s.len() and s.byte(end) != 10 {
+      end++
+    }
+    while end > at and (s.byte(end - 1) == 32 or s.byte(end - 1) == 9) {
+      end--
+    }
+    end
+  }
+
+  // The end of `mark` on the line after `at`, or `at` without it.
+  private fn line_after(self, at: Int, mark: String) -> Int {
+    let from = self.line_end(at) < self.f.text.len() ? place_after(self.f.text, at) : at
+    let to = self.line_end(from)
+    let line = self.cut(from, to)
+    line.ends_with(mark) ? to : at
+  }
+
+  private fn block(self, c: Int) -> markdown.Node {
+    let b = self.f.blocks
+    let kind = b[c + KIND]
+    var node = markdown.Node(kind: markdown.Paragraph)
 
     if kind == PARA {
       node.children = self.sentence(c)
-    } else if kind == HEADING {
+    } else if kind < PARA {
+      node.children = self.blocks(c + WIDTH, b[c + LAST])
+    }
+
+    if kind == HEADING {
       node.kind = markdown.Heading
       node.level = b[c + A]
       node.children = self.sentence(c)
@@ -199,6 +282,7 @@ type Reader {
       let numbered = b[c + A] == 46 or b[c + A] == 41
       node.kind = numbered ? markdown.NumberedList : markdown.BulletList
       node.start = numbered ? b[c + B] : 1
+      node.text = b[c + A] == 41 ? ")" : ""
       node.loose = b[c + C] > 0
     } else if kind == ITEM {
       node.kind = markdown.Item
@@ -210,6 +294,9 @@ type Reader {
       node.kind = markdown.CodeBlock
       node.text = self.code(c)
       node.language = self.plain(b[c + A], b[c + B])
+      if self.set.attributes {
+        node = self.with_attributes(node, b[c + C], b[c + D])
+      }
     } else if kind == HTML {
       node.kind = markdown.HtmlBlock
       node.text = self.code(c)
@@ -225,7 +312,6 @@ type Reader {
         node.children.push(self.row(r))
         r = b[r + LAST]
       }
-      node.line = node.children[0].line
     } else if kind == DL {
       node.kind = markdown.Definitions
     } else if kind == DT {
@@ -240,50 +326,181 @@ type Reader {
     } else if kind == MATH {
       node.kind = markdown.MathBlock
       node.text = self.code(c)
+    } else if kind == SUBTEXT {
+      node.kind = markdown.Subtext
+      node.children = self.sentence(c)
+    } else if kind == DIV {
+      node.kind = markdown.Directive
+      node.text = self.plain(b[c + A], b[c + B])
+      if self.set.attributes {
+        node = self.with_attributes(node, b[c + C], b[c + D])
+      }
+    } else if kind == BOX {
+      node.kind = markdown.HtmlBox
+      node.text = self.cut(b[c + START], b[c + A]) + self.cut(b[c + B], b[c + C])
+      if self.trusted {
+        node = markdown.vouch(node, vouched(node.text))
+      }
+    } else if kind == GTABLE {
+      node.kind = markdown.Table
+      node.text = "grid"
+    } else if kind == GROW {
+      node.kind = markdown.Row
+      node.header = b[c + A] == 0
+      node.footer = b[c + A] == 2
+    } else if kind == GCELL {
+      node.kind = markdown.Cell
+      node.align = side_name(b[c + A])
+      node.columns = b[c + B]
+      node.rows = b[c + C]
+    } else if kind == OWN {
+      let mine = self.set.blocks[b[c + A]]
+      let read = mine.read
+      let inside = self.code(c)
+      let words = self.cut(b[c + B], b[c + C])
+      node.kind = markdown.Own
+      node.text = "{mine.start}{words == "" ? "" : " "}{words}\n{inside}{mine.end}"
+      node.children = [read(words, inside)]
     } else if kind == SAFE {
       // The table of contents, known by its marker.
       node = markdown.raw(vouched(self.cut(b[c + START], b[c + END])))
       node.text = self.set.toc_marker
+      return node
     }
+
+    node.from = self.start(c)
+    self.with_end(node, c)
+  }
+
+  // The last byte of a block. A block that holds others ends with the last
+  // of them, or with a line of its own.
+  private fn with_end(self, before: markdown.Node, c: Int) -> markdown.Node {
+    var node = before
+    let b = self.f.blocks
+    let kind = b[c + KIND]
+    var end = self.end(c)
+    if end < 0 {
+      if kind == DIV or kind == BOX or ((kind == QUOTE or kind == ALERT) and self.f.text.byte(b[c + START]) == 62) {
+        end = self.closed(c)
+      }
+      if end < 0 {
+        if kind == TABLE and node.children.len() == 1 {
+          // Its last line is the one under its header.
+          end = self.line_end(place_after(self.f.text, b[c + WIDTH + START]))
+        }
+      }
+      if end < 0 {
+        let last = node.children.len() - 1
+        node.to = last < 0 ? node.from + 1 : node.children[last].to
+        return node
+      }
+    }
+    node.to = end > node.from ? end : node.from + 1
     node
+  }
+
+  // Where the line is that ends `:::note`, `>>>` or a tag, or -1.
+  private fn closed(self, c: Int) -> Int {
+    let b = self.f.blocks
+    let s = self.f.text
+    let kind = b[c + KIND]
+    let start = b[c + START]
+    let sign = kind == DIV ? 58 : kind == BOX ? 60 : 62
+    let long = kind == BOX ? 1 : ticks_of(s, start, sign)
+    if kind != DIV and kind != BOX and (long < 3 or self.line_end(start) == start) {
+      return -1
+    }
+
+    // After the last text inside, or after its own first line.
+    var last = self.line_end(start)
+    var k = c + WIDTH
+    while k < b[c + LAST] {
+      let one = self.end(k)
+      last = one > last ? one : last
+      k += WIDTH
+    }
+    if kind == BOX {
+      return self.line_after(last, "</{tag_of(s, start)}>")
+    }
+    after_fence(s, last, sign, long)
   }
 
   private fn row(self, c: Int) -> markdown.Node {
     let b = self.f.blocks
-    var cells: List[markdown.Node] = []
+    var node = markdown.Node(kind: markdown.Row, header: b[c + A] == 1)
     var k = c + WIDTH
     while k < b[c + LAST] {
-      let align = match b[k + A] {
-        1 -> "left"
-        2 -> "center"
-        3 -> "right"
-        _ -> ""
-      }
-      cells.push(markdown.Node(kind: markdown.Cell, children: self.sentence(k), align: align, line: self.line(b[k + START])))
+      var cell = markdown.Node(kind: markdown.Cell, children: self.sentence(k), align: side_name(b[k + A]))
+      cell.from = b[k + START]
+      cell.to = b[k + END] > cell.from ? b[k + END] : cell.from + 1
+      node.children.push(cell)
       k += WIDTH
     }
-    markdown.Node(kind: markdown.Row, children: cells, header: b[c + A] == 1, line: self.line(b[c + START]))
+    node.from = b[c + START]
+    node.to = b[c + END]
+    node
   }
 
   // The pieces of block `c`.
   private fn sentence(self, c: Int) -> List[markdown.Node] {
     let p = self.f.pieces
     let first = p[p.len() - AT_FIRST]
-    self.pieces(p[first + c / WIDTH], 0, self.f.blocks[c + KIND] == CELL).nodes
+    self.pieces(p[first + c / WIDTH], 0, self.f.blocks[c + KIND] == CELL, self.f.blocks[c + START]).nodes
+  }
+
+  // Where a piece that isn't text starts.
+  private fn piece_start(self, kind: Int, pa: Int, pb: Int) -> Int {
+    let p = self.f.pieces
+    let refs = p[p.len() - AT_REFS]
+    let s = self.f.text
+    if kind == LINK or kind == IMAGE or kind == CODED_MORE {
+      return p[refs + pa + 6]
+    }
+    if kind == LINK_END or kind == IMAGE_END {
+      return p[refs + pa + 7]
+    }
+    if kind == CODED {
+      return ticks_before(s, pa, pb)
+    }
+    if kind == AUTO or kind == MAIL {
+      return is_bracketed(s, pa, pb) ? pa - 1 : pa
+    }
+    if kind == HARD {
+      var k = pa
+      while s.byte(pa) != 92 and k > 0 and s.byte(k - 1) == 32 {
+        k--
+      }
+      return k
+    }
+    (
+      kind == NOTE_REF ? pb - 1
+      : kind == MINE ? pb
+      : kind == MATHS_WIDE ? pa - 2
+      : kind == MATHS ? pa - (s.byte(pa - 1) == 36 ? 1 : 2)
+      : pa
+    )
   }
 
   /*
     The nodes from piece `at` to the end of what they're in. Past `depth`
     parts inside each other, the marks are left out and their text stays, so
-    a hostile text can't make a tree too deep to walk.
+    a hostile text can't make a tree too deep to walk. `from` is where they
+    start in the text.
   */
-  private fn pieces(self, at: Int, depth: Int, cell: Bool) -> Pieces {
+  private fn pieces(self, at: Int, depth: Int, cell: Bool, from: Int) -> Pieces {
     let p = self.f.pieces
     let o = self.f.how.numbers
     let refs = p[p.len() - AT_REFS]
     let limit = o[O_DEPTH]
     var nodes: List[markdown.Node] = []
+
+    // The text so far: some parts, and then what's between two places; where
+    // all of it starts, and where the last piece ended.
     var text: List[String] = []
+    var cut = -1
+    var until = -1
+    var began = from
+    var done = from
 
     // How many parts are open whose marks are left out.
     var flat = 0
@@ -297,19 +514,35 @@ type Reader {
       // ---- text, which may come in many pieces
 
       if kind == TEXT or kind == DIRTY {
-        text.push(self.cut(pa, pb))
+        if pb > pa {
+          if cut < 0 {
+            began = text.len() == 0 ? pa : began
+            cut = pa
+          } else if pa != until {
+            text.push(self.cut(cut, until))
+            cut = pa
+          }
+          until = pb
+          done = pb
+        }
         continue
-      } else if kind == CHAR {
-        text.push(letter(pa))
+      } else if kind >= CHAR and kind <= FACE or kind == QUOTED {
+        if cut >= 0 {
+          text.push(self.cut(cut, until))
+          cut = -1
+        } else if text.len() == 0 {
+          began = done
+        }
+        if kind == CHAR {
+          text.push(letter(pa))
+        } else if kind == QUOTED {
+          text.push(self.set.quotes.len() > pa ? self.set.quotes[pa] : "")
+        } else {
+          text.push((kind == NAMED ? ENTITIES : EMOJI).slice(pa, pb))
+        }
+        done = -1
         continue
-      } else if kind == NAMED {
-        text.push(ENTITIES.slice(pa, pb))
-        continue
-      } else if kind == FACE {
-        text.push(EMOJI.slice(pa, pb))
-        continue
-      } else if kind == QUOTED {
-        text.push(self.set.quotes.len() > pa ? self.set.quotes[pa] : "")
+      } else if kind == NOTHING {
         continue
       }
 
@@ -323,26 +556,37 @@ type Reader {
         flat--
         continue
       }
-      if kind == 0 {
-        continue
-      }
-      if text.len() > 0 {
-        let whole = text.join("")
-        if whole != "" {
-          nodes.push(markdown.Node(kind: markdown.Text, text: whole))
+
+      // Where this piece starts in the text.
+      let me = self.piece_start(kind, pa, pb)
+      if cut >= 0 or text.len() > 0 {
+        var whole = cut >= 0 ? self.cut(cut, until) : ""
+        if text.len() > 0 {
+          text.push(whole)
+          whole = text.join("")
+          text = []
         }
-        text = []
+        cut = -1
+        if whole != "" {
+          let stop = done < 0 or done > me and not ends ? me : done
+          nodes.push(markdown.Node(kind: markdown.Text, text: whole, from: began, to: stop > began ? stop : began + 1))
+        }
       }
       if ends or kind == STOP {
+        // Two marks at the end of bold are two pieces.
+        let more = kind >= EM and p[i] == NOTHING and p[i + 1] == pb ? 1 : 0
+        done = kind == STOP ? pa : kind == LINK_END or kind == IMAGE_END ? me : pb + more
         break
       }
 
       // ---- everything else
 
       var node = markdown.Node(kind: markdown.SoftBreak)
+      var stop = me + 1
       if starts {
-        let inner = self.pieces(i, depth + 1, cell)
+        let inner = self.pieces(i, depth + 1, cell, me + (kind == IMAGE ? 2 : 1))
         i = inner.next
+        stop = inner.end
         node.children = inner.nodes
         if kind == LINK or kind == IMAGE {
           let r = refs + pa
@@ -356,32 +600,62 @@ type Reader {
         }
       } else if kind == HARD {
         node.kind = markdown.HardBreak
-      } else if kind == CODED {
+        while self.f.text.byte(stop - 1) != 10 {
+          stop++
+        }
+      } else if kind == CODED or kind == CODED_MORE {
+        let r = refs + pa
         node.kind = markdown.Code
-        node.text = one_line(self.cut(pa, pb), cell, " ")
+        node.text = one_line(kind == CODED ? self.cut(pa, pb) : self.cut(p[r], p[r + 1]), cell, " ")
+        stop = kind == CODED ? ticks_after(self.f.text, pb) : p[r + 7]
+        if kind == CODED_MORE {
+          node = self.with_attributes(node, p[r + 4], p[r + 5])
+        }
       } else if kind == TAG {
         node.kind = markdown.HtmlTag
         node.text = one_line(self.cut(pa, pb), cell, "\n")
+        stop = pb
         if self.trusted {
           node = markdown.vouch(node, vouched(node.text))
         }
       } else if kind == AUTO or kind == MAIL or kind == WWW {
         let words = self.cut(pa, pb)
         node.kind = markdown.Link
-        node.children = [markdown.Node(kind: markdown.Text, text: words)]
+        node.children = [
+          markdown.Node(kind: markdown.Text, text: words, from: pa, to: pb),
+        ]
         node.url = (kind == MAIL ? "mailto:" : kind == WWW ? "http://" : "") + words
         node = self.with_trust(node)
+        stop = pb + (me < pa ? 1 : 0)
       } else if kind == NOTE_REF {
         node.kind = markdown.FootnoteRef
         node.text = self.cut(self.f.blocks[pa + B], self.f.blocks[pa + C])
+        stop = me + node.text.len() + 3
+        if self.f.text.byte(me) == 94 {
+          stop = self.f.blocks[pa + END]
+          while self.f.text.byte(stop) != 93 {
+            stop++
+          }
+          stop++
+        }
       } else if kind == MATHS or kind == MATHS_WIDE {
         node.kind = markdown.Math
         node.wide = kind == MATHS_WIDE
-        node.text = cell ? self.cut(pa, pb).replace("\\|", "|") : self.cut(pa, pb)
+        node.text = one_line(self.cut(pa, pb), cell, "\n")
+        stop = pb + pa - me
+      } else if kind == MINE {
+        stop = o[o[O_FOUND] + 2 + 2 * pa]
+        node.kind = markdown.Own
+        node.text = self.cut(me, stop)
+        node.children = [self.f.own[pa]]
       }
+
+      node.from = me
+      node.to = stop > me ? stop : me + 1
       nodes.push(node)
+      done = stop
     }
-    Pieces(nodes, i)
+    Pieces(nodes, i, done)
   }
 
   private fn with_trust(self, node: markdown.Node) -> markdown.Node {
@@ -421,6 +695,50 @@ type Reader {
 private type Pieces {
   nodes: List[markdown.Node]
   next: Int
+
+  // Where they end in the text.
+  end: Int
+}
+
+// `<https://montreal.ca>`, from its first letter to its last?
+private fn is_bracketed(s: String, from: Int, to: Int) -> Bool {
+  from > 0 and s.byte(from - 1) == 60 and to < s.len() and s.byte(to) == 62
+}
+
+private fn side_name(n: Int) -> String {
+  match n {
+    1 -> "left"
+    2 -> "center"
+    3 -> "right"
+    _ -> ""
+  }
+}
+
+// How many of `sign` stand from `i` on.
+private fn ticks_of(s: String, i: Int, sign: Int) -> Int {
+  var k = i
+  while k < s.len() and s.byte(k) == sign {
+    k++
+  }
+  k - i
+}
+
+// The start of the line after the one that has `at`, after its spaces.
+private fn place_after(s: String, at: Int) -> Int {
+  var k = at
+  while k < s.len() and s.byte(k) != 10 {
+    k++
+  }
+  k++
+  while k < s.len() and (s.byte(k) == 32 or s.byte(k) == 9 or s.byte(k) == 62) {
+    k++
+  }
+  k
+}
+
+// The name of the tag that starts at `i`.
+private fn tag_of(s: String, i: Int) -> String {
+  s.slice(i + 1, name_end(s, i + 1, s.len()))
 }
 
 // The kinds with a mark on each side, in the order of the pieces.
@@ -467,16 +785,33 @@ private fn one_line(text: String, cell: Bool, gap: String) -> String {
 }
 
 // The whole text as one node.
-fn grow(f: Flat, set: markdown.Options, before: Int) -> markdown.Node {
-  let r = Reader(
-    f: f,
-    lines: line_starts(f.text),
-    trusted: f.how.numbers[O_RAW] > 1,
-    set: set,
-    names: set.allowed_attributes,
-    before: before
-  )
-  markdown.Node(kind: markdown.Page, children: r.blocks(0, f.blocks[f.blocks.len() - FOOT]), line: 1)
+fn grow(f: Flat, set: markdown.Options) -> markdown.Node {
+  let r = Reader(f, f.how.numbers[O_RAW] > 1, set, set.allowed_attributes)
+  let nodes = r.blocks(0, f.blocks[f.blocks.len() - FOOT])
+  let last = nodes.len() - 1
+  markdown.Node(kind: markdown.Page, children: nodes, from: 0, to: last < 0 ? 1 : nodes[last].to)
+}
+
+/*
+  Where the byte `at` stands in the text that was given. From `size` on, the
+  text has what was added to it: a cell of a drawn table has its lines there,
+  and `moved` knows where they come from.
+*/
+fn given(moved: List[Int], size: Int, at: Int) -> Int {
+  if at < size {
+    return at
+  }
+  var low = 0
+  var high = moved.len() / 2
+  while low < high {
+    let middle = (low + high) / 2
+    if moved[2 * middle] <= at {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  low == 0 ? 0 : moved[2 * low - 1] + at - moved[2 * low - 2]
 }
 
 // ================================================================ blocks and pieces from a tree
@@ -617,8 +952,10 @@ private type Writer {
       Item -> self.items(markdown.Node(kind: markdown.BulletList, children: [n]), 45)
       CodeBlock -> {
         let language = guard(n.language, false)
+        let me = self.blocks.len()
         self.add(language)
-        self.code(CODE, n, self.at - language.len(), self.at, 12)
+        self.code(CODE, n, self.at - language.len(), self.at, 0)
+        self.braces(n, me)
       }
       HtmlBlock -> {
         if markdown.is_vouched(n, n.text) {
@@ -636,10 +973,21 @@ private type Writer {
       Term -> self.definitions(markdown.Node(kind: markdown.Definitions, children: [n]))
       Meaning -> self.definitions(markdown.Node(kind: markdown.Definitions, children: [n]))
       Footnote -> {
-        self.notes[n.text] = self.blocks.len()
+        // The first one with a name counts, as in a text.
+        self.notes[n.text] = self.notes[n.text] ?? self.blocks.len()
         self.add(n.text)
         self.holder(NOTE, n, 0, self.at - n.text.len(), self.at)
       }
+      Directive -> {
+        let words = guard(n.text.replace("\n", " "), false)
+        let me = self.blocks.len()
+        self.add(words)
+        self.holder(DIV, n, self.at - words.len(), self.at, 0)
+        self.braces(n, me)
+      }
+      HtmlBox -> self.box(n)
+      Subtext -> self.sentence(SUBTEXT, n, 0, 0, 0, 0)
+      Own -> self.all(n.children)
       Raw -> {
         if n.text != "" and n.text == self.set.toc_marker {
           // `with_contents` finds it, and writes the headings as they are now.
@@ -654,6 +1002,30 @@ private type Writer {
       }
       _ -> self.sentence(PARA, markdown.Node(kind: markdown.Paragraph, children: [n]), 0, 0, 0, 0)
     }
+  }
+
+  // The attributes of a block that has room for them in C and D.
+  private var fn braces(self, n: markdown.Node, me: Int) {
+    let braces = attributes(n, true, self.set)
+    self.add(braces)
+    self.blocks[me + C] = self.at - braces.len()
+    self.blocks[me + D] = self.at
+  }
+
+  // A tag with Markdown inside. Anything that isn't a tag of its own goes.
+  private var fn box(self, n: markdown.Node) {
+    let end = tag_end(n.text, 0, n.text.len())
+    if end == 0 or end != n.text.len() {
+      self.all(n.children)
+      return
+    }
+    let trusted = markdown.is_vouched(n, n.text) and not (self.set.filter_tags and is_filtered(n.text, 0, end))
+    let me = self.blocks.len()
+    self.add(n.text)
+    let start = self.at - end
+    self.holder(BOX, n, self.at, self.at, self.at)
+    self.blocks[me + START] = start
+    self.blocks[me + D] = trusted ? 1 : 0
   }
 
   private var fn items(self, n: markdown.Node, mark: Int) {
@@ -685,9 +1057,34 @@ private type Writer {
     self.blocks[me + LAST] = self.blocks.len()
   }
 
+  // A table whose cells may hold blocks and take several columns or rows.
+  private var fn grid(self, n: markdown.Node) {
+    let me = self.blocks.len()
+    self.open(GTABLE, 0, 0, 0, 0)
+    for r in 0..n.children.len() {
+      let row = n.children[r]
+      let part = row_part(row)
+      let first = r == 0 or row_part(n.children[r - 1]) != part
+      let last = r + 1 == n.children.len() or row_part(n.children[r + 1]) != part
+      let at = self.blocks.len()
+      self.open(GROW, part, first ? 1 : 0, last ? 1 : 0, 0)
+      for cell in row.children {
+        let k = self.blocks.len()
+        self.holder(GCELL, cell, side(cell.align), cell.columns, cell.rows)
+        self.blocks[k + D] = part == 0 ? 1 : 0
+      }
+      self.blocks[at + LAST] = self.blocks.len()
+    }
+    self.blocks[me + LAST] = self.blocks.len()
+  }
+
   // The first row is the header, and says how each column is aligned.
   private var fn table(self, n: markdown.Node) {
     if n.children.len() == 0 {
+      return
+    }
+    if n.text == "grid" {
+      self.grid(n)
       return
     }
     let me = self.blocks.len()
@@ -758,7 +1155,20 @@ private type Writer {
       Link -> self.link(LINK, n, O_SCHEMES)
       Image -> self.link(IMAGE, n, O_IMAGES)
       // In a table's cell, `\\|` is read as `|`.
-      Code -> self.words(CODED, self.in_cell ? n.text.replace("|", "\\|") : n.text)
+      Code -> {
+        let text = self.in_cell ? n.text.replace("|", "\\|") : n.text
+        let braces = attributes(n, true, self.set)
+        if braces == "" {
+          self.words(CODED, text)
+        } else {
+          self.add(text)
+          for x in [self.at - text.len(), self.at, 0, 0, self.at, self.at + braces.len(), 0, 0] {
+            self.refs.push(x)
+          }
+          self.add(braces)
+          self.piece(CODED_MORE, self.refs.len() - REF, 0)
+        }
+      }
       Math -> self.words(n.wide ? MATHS_WIDE : MATHS, self.in_cell ? n.text.replace("|", "\\|") : n.text)
       HtmlTag -> {
         if markdown.is_vouched(n, n.text) {
@@ -800,6 +1210,8 @@ private type Writer {
     self.add(braces)
     self.refs.push(self.at - braces.len())
     self.refs.push(self.at)
+    self.refs.push(0)
+    self.refs.push(0)
 
     let me = self.pieces.len()
     self.piece(kind, r, 0)
@@ -832,6 +1244,7 @@ private type Writer {
     p.push(at_refs)
     p.push(at_first)
     p.push(at_end)
+    p.push(at_end)
 
     var b = self.blocks
     let at_lines = b.len()
@@ -851,6 +1264,11 @@ private type Writer {
     o.push(-1)
     with_contents(with_ids(Flat(text_of(self.bytes), b, p, Prepared(o, self.how.words)), self.set, true), self.set)
   }
+}
+
+// The head, the body or the foot of a table
+fn row_part(row: markdown.Node) -> Int {
+  row.header ? 0 : row.footer ? 2 : 1
 }
 
 private fn side(align: String) -> Int {
@@ -897,11 +1315,26 @@ fn attributes(n: markdown.Node, with_id: Bool, set: markdown.Options) -> String 
 
 // A tree as blocks and pieces.
 fn lower(root: markdown.Node, set: markdown.Options) -> Flat {
-  // A tree may hold footnotes and alerts whatever the settings say.
+  lower_as(root, set, set.raw_html == markdown.Escape ? 0 : 1, false)
+}
+
+fn lower_as(root: markdown.Node, set: markdown.Options, raw: Int, inline: Bool) -> Flat {
+  lower_with(root, set, prepare_tree(set, raw, inline))
+}
+
+// What `lower_with` needs, to make once for many trees.
+fn prepare_tree(set: markdown.Options, raw: Int, inline: Bool) -> Prepared {
+  // A tree may hold footnotes, alerts and attributes whatever the settings
+  // say.
   var all = set
   all.footnotes = true
   all.alerts = true
-  var w = Writer(set: set, how: prepare(all, set.raw_html == markdown.Escape ? 0 : 1, false))
+  all.attributes = true
+  prepare(all, raw > 1 ? 0 : raw, inline)
+}
+
+fn lower_with(root: markdown.Node, set: markdown.Options, how: Prepared) -> Flat {
+  var w = Writer(set: set, how: how)
   w.block(root)
   w.done()
 }
@@ -929,18 +1362,27 @@ fn map(n: markdown.Node, change: fn(markdown.Node) -> markdown.Node) -> markdown
   change(node)
 }
 
-// Every node of a kind, in the order of the text.
-fn collect(n: markdown.Node, kind: markdown.Kind) -> List[markdown.Node] {
-  var out: List[markdown.Node] = []
-  if n.kind == kind {
-    out.push(n)
-  }
-  for child in n.children {
-    for one in collect(child, kind) {
-      out.push(one)
+private type Collector {
+  kind: markdown.Kind
+  found: List[markdown.Node] = []
+
+  var fn look(self, nodes: List[markdown.Node]) {
+    for n in nodes {
+      if n.kind == self.kind {
+        self.found.push(n)
+      }
+      if n.children.len() > 0 {
+        self.look(n.children)
+      }
     }
   }
-  out
+}
+
+// Every node of a kind, in the order of the text.
+fn collect(n: markdown.Node, kind: markdown.Kind) -> List[markdown.Node] {
+  var all = Collector(kind)
+  all.look([n])
+  all.found
 }
 
 // A node's words, without marks.

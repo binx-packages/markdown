@@ -23,8 +23,8 @@
   where its part starts.
 
     KIND   what it is
-    START  where its text starts; for CODE, HTML and MATH, its first line in
-           the list of lines
+    START  where its text starts, or where a block that holds others does;
+           for CODE, HTML, MATH and OWN, its first line in the list of lines
     END    where its text ends (the same)
     LAST   the block after everything inside it
     A..D   what the kind needs:
@@ -35,14 +35,31 @@
              NOTE     its indent, its label's start and end
              ALERT    1 to 5, its title's start and end
              DD       its indent, -, the same as LIST
+             DIV      its words' start and end, its attributes' start and end
+             BOX      where its tag has `markdown="1"`, from and to, where
+                      the tag ends, 1 when the program vouched for it and
+                      BOX_READ when it was read from a text
+             GROW     0 for the head of the table, 1 for its body, 2 for its
+                      foot; 1 for the first row of such a part, 1 for the last
+             GCELL    0 to 3 as for CELL, how many columns and how many rows
+                      it takes, 1 in the head
              PARA     -, -, -, 1 + the list that it makes loose, or 0
-             HEADING  its level, 1 when it's underlined
-             CODE     its language's start and end, its fence's character
-                      and length
-             HTML     1 to 7, as the specification numbers them
+             HEADING  its level, 1 when it's underlined; its attributes'
+                      start and end
+             CODE     its language's start and end, its attributes' start and
+                      end (while reading: its fence's character and length)
+             HTML     1 to 7, as the specification numbers them; its start
+             MATH     its start
+             OWN      which of the program's blocks, the start and the end of
+                      what follows its mark, its start
              TABLE    how many columns; START is their alignments in lines
              ROW      1 for the header, how many cells it has
              CELL     0 to 3: none, left, center, right; 1 in the header
+             GRID     a table drawn with `+---+`, until `markdown_grid` makes
+                      its rows; START is its plan in lines
+
+    While reading, D of a block that holds others is how long the line is
+    that ends it, `:::` or `>>>`, or 0.
 */
 let KIND = 0
 let START = 1
@@ -64,19 +81,28 @@ let NOTE = 4
 let ALERT = 5
 let DL = 6
 let DD = 7
+let DIV = 8          // `:::note` to `:::`
+let BOX = 9          // a tag with Markdown inside
+let BOX_READ = 2     // its last number, when nobody vouched for the tag
+let GTABLE = 10      // a table whose cells hold blocks
+let GROW = 11
+let GCELL = 12
 
 // Blocks that hold text.
-let PARA = 10
-let HEADING = 11
-let CODE = 12
-let HTML = 13
-let RULE = 14
-let TABLE = 15
-let ROW = 16
-let CELL = 17
-let DT = 18
-let MATH = 19
-let SAFE = 20
+let PARA = 20
+let HEADING = 21
+let CODE = 22
+let HTML = 23
+let RULE = 24
+let TABLE = 25
+let ROW = 26
+let CELL = 27
+let DT = 28
+let MATH = 29
+let SAFE = 30
+let SUBTEXT = 31
+let OWN = 32
+let GRID = 33
 
 /*
   After the blocks, the same list holds what they point to, and at its very
@@ -140,9 +166,14 @@ let UNDER_END = 37
 let SPOIL = 38
 let SPOIL_END = 39
 let SAFE_TAG = 40    // HTML that the program wrote
+let CODED_MORE = 41  // code with attributes: its number in the list of links
+let MINE = 42        // a mark of the program's: which of the found ones
 
-// A link: address start, end, title start, end, attributes start, end.
-let REF = 6
+// A link: address start, end, title start, end, attributes start, end, and
+// where the whole link starts and ends. For CODED_MORE, the address is the
+// code. A label's record has the first six.
+let REF = 8
+let LABEL = 6
 
 // ================================================================ settings as numbers
 
@@ -185,5 +216,22 @@ let O_IDS = 285
 let O_INLINE = 286   // only what goes inside a paragraph
 let O_ANCHORS = 287
 
+let O_FENCED = 288       // >>>
+let O_INNER_NOTES = 289  // ^[...]
+let O_SUBTEXT = 290
+let O_GREEN = 291
+let O_DIVS = 292
+let O_LATEX = 293
+let O_GRIDS = 294
+let O_BOXES = 295
+let O_CJK_BREAKS = 296   // 1 between two wide characters, 2 beside one
+let O_CJK_SPACES = 297
+let O_CJK_MARKS = 298
+
+// Where the program's own blocks and the marks it found start further on, 0
+// for none: see markdown_own.
+let O_RULES = 299
+let O_FOUND = 300
+
 // Where each word of markdown_words starts, and where the last one ends.
-let O_WORDS = 288
+let O_WORDS = 301

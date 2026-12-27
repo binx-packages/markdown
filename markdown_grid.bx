@@ -1,0 +1,532 @@
+/*
+  markdown_grid.bx: tables drawn with `+---+`, whose cells hold blocks and may
+  take several columns or rows. An inner part of the markdown package: use
+  `import markdown`.
+
+    +--------+-------+
+    | Café   | Prix  |
+    +========+======:+
+    | Latte  | 5,50  |
+    +--------+-------+
+
+  `blocks` finds the drawing's lines, `plan` reads the drawing, and
+  `expand` reads each cell as a text of its own and puts its blocks in place.
+
+  Contents:
+    - the drawing's lines
+    - the drawing as cells
+    - the cells' blocks
+*/
+
+import markdown_blocks.{BLOCK_TAGS, after_quote, blocks, eat, skip, space, trim_end}
+import markdown_flat.{
+  A,
+  ALERT,
+  AT_BLANKS,
+  B,
+  BOX,
+  C,
+  CODE,
+  D,
+  DIV,
+  DL,
+  END,
+  FOOT,
+  GCELL,
+  GRID,
+  GROW,
+  GTABLE,
+  HTML,
+  KIND,
+  LAST,
+  LINE,
+  LIST,
+  MATH,
+  NOTE,
+  O_DEPTH,
+  OWN,
+  PARA,
+  QUOTE,
+  START,
+  TABLE,
+  WIDTH,
+}
+import markdown_links.{char_at, char_width, hex5, record}
+
+// ================================================================ the drawing's lines
+
+/*
+  `+---+:--+`: a line of the drawing, all of `fill` (`-` or `=`), with a `:`
+  at the ends of a column to align it.
+*/
+@noinline
+fn is_border(s: String, from: Int, to: Int, fill: Int) -> Bool {
+  if to - from < 3 or s.byte(from) != 43 or s.byte(to - 1) != 43 {
+    return false
+  }
+  var k = from + 1
+  while k < to {
+    if s.byte(k) == 58 {
+      k++
+    }
+    let first = k
+    while k < to and s.byte(k) == fill {
+      k++
+    }
+    if k == first or k == to {
+      return false
+    }
+    if s.byte(k) == 58 and k + 1 < to {
+      k++
+    }
+    if s.byte(k) != 43 {
+      return false
+    }
+    k++
+  }
+  true
+}
+
+/*
+  Where the line from `at` to `end` goes on a drawing, or -1: it's in the same
+  open blocks, as far to the right, and starts with `+` or `|`.
+*/
+@noinline
+fn grid_line(s: String, nodes: List[Int], stack: List[Int], depth: Int, indent: Int, at: Int, end: Int) -> Int {
+  let p = inside(s, nodes, stack, depth, at, end)
+  let i = p < 0 ? end : skip(s, p >> 4, end)
+  i < end and space(s, p, i) == indent and (s.byte(i) == 43 or s.byte(i) == 124) ? i : -1
+}
+
+// The place after the marks of the first `depth` open blocks, or -1 when the
+// line lacks one.
+@noinline
+private fn inside(s: String, nodes: List[Int], stack: List[Int], depth: Int, at: Int, end: Int) -> Int {
+  var p = at * 16
+  var m = 0
+  while m < depth and p >= 0 {
+    p = after_mark(s, nodes, stack[m], p, end)
+    m++
+  }
+  p
+}
+
+// The same for one block.
+@noinline
+private fn after_mark(s: String, nodes: List[Int], c: Int, p: Int, end: Int) -> Int {
+  let kind = nodes[c + KIND]
+  if kind == LIST or kind == DL or nodes[c + D] > 0 {
+    return p
+  }
+  let j = skip(s, p >> 4, end)
+  if kind == QUOTE or kind == ALERT {
+    return j == end or s.byte(j) != 62 or space(s, p, j) > 3 ? -1 : after_quote(s, p, j, end)
+  }
+  space(s, p, j) >= nodes[c + A] ? eat(s, p, nodes[c + A], end) : -1
+}
+
+// ================================================================ the drawing as cells
+
+// How many columns a character takes: 0, 1 or 2.
+@noinline
+fn width_of(widths: String, c: Int) -> Int {
+  let at = record(widths, 14, c)
+  at >= 0 and c <= hex5(widths, at + 6) ? widths.byte(at + 12) - 48 : 1
+}
+
+let PLUS = 1
+let DASH = 2
+let PIPE = 3
+
+/*
+  What the drawing says, or nothing when it isn't one: every line has to be
+  as wide as the first, and the rectangles have to cover it all.
+
+    how many rows; for each row
+      0 head, 1 body, 2 foot; how many cells; for each cell
+        its alignment, how many columns and rows it takes, how many lines,
+        and each line's start and end
+
+  `spans` has each line's start and end, from `first` to `last`.
+*/
+@noinline
+fn plan(s: String, spans: List[Int], first: Int, last: Int, widths: String) -> List[Int] {
+  var out: List[Int] = []
+  let high = (last - first) / 2
+  if high < 2 {
+    return out
+  }
+  let broad = spans[first + 1] - spans[first]
+
+  // A byte is four places at most: no short line, no place for nothing.
+  for r in 0..high {
+    if 4 * (spans[first + 2 * r + 1] - spans[first + 2 * r]) < broad {
+      return out
+    }
+  }
+
+  // ---- each place of the drawing: its sign, and where it is in the text
+
+  var signs: List[Int] = List.filled(broad * high, 0)
+  var bytes: List[Int] = List.filled(broad * high, 0)
+  var parts: List[Int] = []
+  for r in 0..high {
+    let from = spans[first + 2 * r]
+    let to = spans[first + 2 * r + 1]
+    let double = r > 0 and is_border(s, from, to, 61)
+    if double {
+      parts.push(r)
+    }
+    var c = 0
+    var i = from
+    while i < to {
+      let b = s.byte(i)
+      let step = b == 9 ? 4 - c % 4 : b < 128 ? 1 : width_of(widths, char_at(s, i))
+      if c + step > broad {
+        return out
+      }
+      for k in 0..step {
+        signs[r * broad + c + k] = b == 43 ? PLUS : r == 0 or double or b == 45 ? DASH : b == 124 ? PIPE : 0
+        bytes[r * broad + c + k] = i
+      }
+      c += step
+      i += char_width(b)
+    }
+    if c != broad {
+      return out
+    }
+  }
+
+  // ---- how far down and how far right a line goes from each place
+
+  var down: List[Int] = List.filled(broad * high, 0)
+  var right: List[Int] = List.filled(broad * high, 0)
+  for back in 0..high {
+    let r = high - 1 - back
+    for turned in 0..broad {
+      let c = broad - 1 - turned
+      let me = r * broad + c
+      let sign = signs[me]
+      let falls = back > 0 and (sign == PLUS or sign == PIPE) and (signs[me + broad] == PLUS or signs[me + broad] == PIPE)
+      down[me] = falls ? down[me + broad] : r
+      let goes = turned > 0 and (sign == PLUS or sign == DASH) and (signs[me + 1] == PLUS or signs[me + 1] == DASH)
+      right[me] = goes ? right[me + 1] : c
+    }
+  }
+
+  // ---- the cells, from the top: `done` is where the last one above ends. Two
+  // can't cover each other: a cell's side is where its neighbor stops.
+
+  var done: List[Int] = List.filled(broad, 0)
+
+  // Each cell: its first row and column, its last ones, in 32 bits each.
+  var boxes: List[Int] = []
+  var size = 1 + 2 * high
+  var is_row: List[Int] = List.filled(high, 0)
+  var is_column: List[Int] = List.filled(broad, 0)
+  for top in 0..high - 1 {
+    var left = 0
+    while left < broad - 1 {
+      if done[left] > top {
+        left++
+        continue
+      }
+      var low = 0
+      var far = 0
+      var r = top + 1
+      while low == 0 and r <= down[top * broad + left] {
+        if signs[r * broad + left] == PLUS {
+          let a = right[top * broad + left]
+          let z = right[r * broad + left]
+          var c = left + 1
+          while far == 0 and c <= a and c <= z {
+            if signs[top * broad + c] == PLUS and down[top * broad + c] >= r {
+              far = c
+              low = r
+            }
+            c++
+          }
+        }
+        r++
+      }
+      if low == 0 {
+        return out
+      }
+      for c in left..far {
+        done[c] = low
+      }
+      boxes.push(top << 32 | left)
+      boxes.push(low << 32 | far)
+      size += 4 + 2 * (low - top - 1)
+      is_row[top] = 1
+      is_row[low] = 1
+      is_column[left] = 1
+      is_column[far] = 1
+      left = far
+    }
+  }
+
+  // ---- how the columns are aligned: under the head, or on the first line
+
+  let line = parts.len() > 0 ? parts[0] : 0
+  var align: List[Int] = List.filled(broad, 0)
+  var last = 0
+  for c in 1..broad {
+    if signs[line * broad + c] == PLUS {
+      let a = s.byte(spans[first + 2 * line] + last + 1) == 58
+      let z = s.byte(spans[first + 2 * line] + c - 1) == 58
+      align[last] = a and z ? 2 : a ? 1 : z ? 3 : 0
+      last = c
+    }
+  }
+
+  // ---- the plan
+
+  // How many rows and columns start before each place.
+  for r in 1..high {
+    is_row[r] += is_row[r - 1]
+  }
+  for c in 1..broad {
+    is_column[c] += is_column[c - 1]
+  }
+
+  let head = parts.len() > 0 ? parts[0] : 0
+  let foot = parts.len() > 1 and parts[parts.len() - 1] == high - 1 ? parts[parts.len() - 2] : high
+  var told: List[Int] = List.filled(size, 0)
+  told[0] = is_row[high - 1] - 1
+  var w = 1
+  var k = 0
+  for r in 0..high - 1 {
+    if r > 0 and is_row[r] == is_row[r - 1] {
+      continue
+    }
+    told[w] = r < head ? 0 : r >= foot ? 2 : 1
+    let count = w + 1
+    w += 2
+    while k < boxes.len() and boxes[k] >> 32 == r {
+      let left = boxes[k] & 0xFFFFFFFF
+      let low = boxes[k + 1] >> 32
+      let far = boxes[k + 1] & 0xFFFFFFFF
+      told[count] += 1
+      told[w] = align[left]
+      told[w + 1] = is_column[far] - is_column[left]
+      told[w + 2] = is_row[low] - is_row[r]
+      told[w + 3] = low - r - 1
+      w += 4
+      for l in r + 1..low {
+        told[w] = bytes[l * broad + left] + 1
+        told[w + 1] = bytes[l * broad + far]
+        w += 2
+      }
+      k += 2
+    }
+  }
+  told
+}
+
+// Is there a table in these lines? `blocks` can only ask for a number.
+@noinline
+fn is_grid(s: String, spans: List[Int], first: Int, last: Int, widths: String) -> Bool {
+  let found = plan(s, spans, first, last, widths)
+  found.len() > 0
+}
+
+// ================================================================ the cells' blocks
+
+// A text and its blocks. `moved` says where in the text each of the added
+// lines comes from: pairs of a place after the text and the one it stands for.
+type Grown {
+  text: String
+  blocks: List[Int]
+  moved: List[Int] = []
+}
+
+private type Builder {
+  o: List[Int]
+  widths: String
+
+  // The text and what's added to it, and how long it is.
+  parts: List[String]
+  size: Int
+  moved: List[Int] = []
+
+  nodes: List[Int] = []
+  lines: List[Int] = []
+  blanks: List[Int] = []
+
+  private var fn open(self, kind: Int, start: Int, a: Int, b: Int, c: Int, d: Int) {
+    for x in [kind, start, start, self.nodes.len() + WIDTH, a, b, c, d] {
+      self.nodes.push(x)
+    }
+  }
+
+  /*
+    The blocks `b` of the text `s`, whose first byte is the byte `shift` of
+    the whole text, with every drawing in them read. `depth` is how deep a
+    cell's own blocks may go: half as far each time, so the whole can't get
+    too deep.
+  */
+  var fn add(self, s: String, b: List[Int], shift: Int, depth: Int) {
+    let count = b[b.len() - FOOT]
+
+    // Where each block went, and the end.
+    var places: List[Int] = []
+    var c = 0
+    while c < count {
+      places.push(self.nodes.len())
+      if b[c + KIND] == GRID {
+        self.table(s, b, c, shift, depth)
+      } else {
+        self.copy(b, c, shift)
+      }
+      c += WIDTH
+    }
+    places.push(self.nodes.len())
+
+    c = 0
+    while c < count {
+      if b[c + KIND] != GRID {
+        let me = places[c / WIDTH]
+        self.nodes[me + LAST] = places[b[c + LAST] / WIDTH]
+        if b[c + KIND] == PARA and b[c + D] > 0 {
+          self.nodes[me + D] = places[(b[c + D] - 1) / WIDTH] + 1
+        }
+      }
+      c += WIDTH
+    }
+
+    for k in b[b.len() - AT_BLANKS]..b[b.len() - 1] {
+      self.blanks.push(b[k] + shift)
+    }
+  }
+
+  // One block, with its places in the text moved.
+  private var fn copy(self, b: List[Int], c: Int, shift: Int) {
+    let kind = b[c + KIND]
+    let base = b[b.len() - FOOT]
+    let me = self.nodes.len()
+    self.open(kind, 0, b[c + A], b[c + B], b[c + C], b[c + D])
+    if kind == CODE or kind == HTML or kind == MATH or kind == OWN or kind == TABLE {
+      self.nodes[me + START] = self.lines.len()
+      for k in base + b[c + START]..base + b[c + END] {
+        let text = kind != TABLE and (k - base - b[c + START]) % LINE != 2
+        self.lines.push(b[k] + (text ? shift : 0))
+      }
+      self.nodes[me + END] = self.lines.len()
+    } else {
+      self.nodes[me + START] = b[c + START] + shift
+      self.nodes[me + END] = b[c + END] + shift
+    }
+    if kind == CODE or kind == DIV or kind == BOX {
+      self.nodes[me + A] += shift
+    }
+    if kind == CODE or kind == DIV or kind == BOX or kind == NOTE or kind == ALERT or kind == OWN or kind == HTML {
+      self.nodes[me + B] += shift
+    }
+    if kind == BOX or kind == NOTE or kind == ALERT or kind == OWN {
+      self.nodes[me + C] += shift
+    }
+    if kind == MATH {
+      self.nodes[me + A] += shift
+    }
+    if kind == OWN {
+      self.nodes[me + D] += shift
+    }
+  }
+
+  // The rows and cells of one drawing.
+  private var fn table(self, s: String, b: List[Int], c: Int, shift: Int, depth: Int) {
+    let base = b[b.len() - FOOT]
+    let found = plan(s, b, base + b[c + START], base + b[c + END], self.widths)
+    let rows = found[0]
+    var k = 1
+    let me = self.nodes.len()
+    self.open(GTABLE, b[c + A] + shift, 0, 0, 0, 0)
+    self.nodes[me + END] = b[c + B] + shift
+    var before = -1
+    var last = -1
+    for r in 0..rows {
+      let part = found[k]
+      let cells = found[k + 1]
+      k += 2
+      if part != before and last >= 0 {
+        self.nodes[last + C] = 1
+      }
+      last = self.nodes.len()
+      self.open(GROW, (cells > 0 and found[k + 3] > 0 ? found[k + 4] - 1 : b[c + A]) + shift, part, part == before ? 0 : 1, 0, 0)
+      before = part
+      for _ in 0..cells {
+        let align = found[k]
+        let cell = self.nodes.len()
+        self.open(GCELL, found[k + 3] > 0 ? found[k + 4] + shift : b[c + A] + shift, align, found[k + 1], found[k + 2], part == 0 ? 1 : 0)
+        self.cell(s, found, k + 3, shift, depth)
+        self.nodes[cell + LAST] = self.nodes.len()
+        k += 4 + 2 * found[k + 3]
+      }
+      self.nodes[last + LAST] = self.nodes.len()
+    }
+    if last >= 0 {
+      self.nodes[last + C] = 1
+    }
+    self.nodes[me + LAST] = self.nodes.len()
+  }
+
+  // A cell's lines as a text of its own, after the others.
+  private var fn cell(self, s: String, b: List[Int], at: Int, shift: Int, depth: Int) {
+    var parts: List[String] = []
+    let start = self.size
+    for l in 0..b[at] {
+      var from = b[at + 1 + 2 * l]
+      let to = trim_end(s, from, b[at + 2 + 2 * l])
+      if from < to and s.byte(from) == 32 {
+        from++
+      }
+      let line = s.slice(from, to) + "\n"
+      self.moved.push(self.size)
+      self.moved.push(from + shift)
+      self.size += line.len()
+      parts.push(line)
+    }
+    let text = parts.join("")
+    self.parts.push(text)
+    if depth > 0 {
+      var o = self.o
+      o[O_DEPTH] = depth
+      self.add(text, blocks(text, o, BLOCK_TAGS, self.widths), start, depth / 2)
+    } else {
+      let me = self.nodes.len()
+      self.open(PARA, start, 0, 0, 0, 0)
+      self.nodes[me + END] = start + (text == "" ? 0 : text.len() - 1)
+    }
+  }
+}
+
+// The blocks with each drawing's rows and cells in its place.
+fn expand(s: String, b: List[Int], o: List[Int], widths: String) -> Grown {
+  var some = false
+  var c = 0
+  while c < b[b.len() - FOOT] {
+    some = some or b[c + KIND] == GRID
+    c += WIDTH
+  }
+  if not some {
+    return Grown(s, b)
+  }
+
+  var w = Builder(o: o, widths: widths, parts: [s], size: s.len())
+  w.add(s, b, 0, o[O_DEPTH] / 2)
+  var out = w.nodes
+  let at_lines = out.len()
+  for x in w.lines {
+    out.push(x)
+  }
+  let at_blanks = out.len()
+  for x in w.blanks {
+    out.push(x)
+  }
+  let at_end = out.len()
+  out.push(at_lines)
+  out.push(at_blanks)
+  out.push(at_end)
+  Grown(w.parts.join(""), out, w.moved)
+}

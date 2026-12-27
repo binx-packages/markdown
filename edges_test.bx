@@ -87,7 +87,7 @@ fn test_formulas_that_do_not_end() {
 
 fn test_braces_that_are_text() {
   let set = markdown.Options(attributes: true)
-  for text in ["[a](b)\{.c", "[a](b)\{.c \{", "[a](b)\{}", "[a](b)\{ .c}"] {
+  for text in ["[a](b)\{.c", "[a](b)\{.c \{", "[a](b)\{}", "[a](b)\{ }", "[a](b)\{un mot}", "[a](b)\{.c mot}", "[a](b)\{.}", "[a](b)\{.c <i}", "[a](b)\{.c\n}"] {
     assert_eq(set.html(text).starts_with("<p><a href=\"b\">a</a>\{"), true)
   }
 }

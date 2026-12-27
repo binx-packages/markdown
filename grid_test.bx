@@ -1,0 +1,119 @@
+/*
+  grid_test.bx: tables that are drawn, with blocks in their cells and cells
+  that take several columns or rows. Six thousand random drawings gave the
+  same as comrak; these are the ones to read.
+*/
+
+import markdown
+
+fn grids() -> markdown.Options {
+  markdown.Options(grid_tables: true)
+}
+
+fn one(text: String, html: String) {
+  let set = grids()
+  assert_eq(set.html(text), html)
+  assert_eq(set.parse(text).map(fn(n) => n).html(), html)
+  assert_eq(set.html(set.parse(text).markdown()), html)
+}
+
+// A row of a table's HTML
+fn row(cells: List[String]) -> String {
+  "<tr>\n{cells.join("\n")}\n</tr>\n"
+}
+
+fn test_blocks_in_cells() {
+  one(
+    "+-------+------+\n| Café  | Prix |\n+=======+======+\n| - un  | 4 $  |\n| - 漢  |      |\n+-------+------+\n| Total        |\n+--------------+\n\nun\n",
+    "<table>\n<thead>\n" + row(["<th>Café</th>", "<th>Prix</th>"]) + "</thead>\n<tbody>\n" + row(["<td>\n<ul>\n<li>un</li>\n<li>漢</li>\n</ul>\n</td>", "<td>4 $</td>"]) + row(["<td colspan=\"2\">Total</td>"]) + "</tbody>\n</table>\n<p>un</p>\n"
+  )
+  one("+--------+\n| ```    |\n| a | b  |\n| ```    |\n| <b>    |\n+--------+\n", "<table>\n<tbody>\n" + row(["<td>\n<pre><code>a | b\n</code></pre>\n&lt;b&gt;\n</td>"]) + "</tbody>\n</table>\n")
+}
+
+fn test_a_cell_of_two_rows_and_the_sides() {
+  let text = "+---+:-:+--:+\n| a | b | c |\n|   +---+---+\n|   | d | e |\n+---+---+---+\n"
+  one(text, "<table>\n<tbody>\n" + row(["<td rowspan=\"2\">a</td>", "<td align=\"center\">b</td>", "<td align=\"right\">c</td>"]) + row(["<td align=\"center\">d</td>", "<td align=\"right\">e</td>"]) + "</tbody>\n</table>\n")
+  assert_eq(grids().format(text), "+-----+:---:+----:+\n| a   | b   | c   |\n|     +-----+-----+\n|     | d   | e   |\n+-----+-----+-----+\n")
+}
+
+fn test_heads_and_feet() {
+  one("+---+\n| a |\n+---+\n| b |\n+===+\n| c |\n+---+\n", "<table>\n<thead>\n" + row(["<th>a</th>"]) + row(["<th>b</th>"]) + "</thead>\n<tbody>\n" + row(["<td>c</td>"]) + "</tbody>\n</table>\n")
+  one("+---+\n| a |\n+===+\n| b |\n+===+\n| c |\n+===+\n", "<table>\n<thead>\n" + row(["<th>a</th>"]) + "</thead>\n<tbody>\n" + row(["<td>b</td>"]) + "</tbody>\n<tfoot>\n" + row(["<td>c</td>"]) + "</tfoot>\n</table>\n")
+}
+
+fn test_in_quotes_and_lists() {
+  let table = "<table>\n<tbody>\n" + row(["<td>a</td>"]) + "</tbody>\n</table>\n"
+  one("> +---+\n> | a |\n> +---+\n\n- +---+\n  | a |\n  +---+\n", "<blockquote>\n{table}</blockquote>\n<ul>\n<li>\n{table}</li>\n</ul>\n")
+  one("+---+\n| a |\n+---+\n\n  +---+\n  | a |\n  +---+\n", table + table)
+}
+
+fn test_empty_cells() {
+  let empty = "<table>\n<tbody>\n" + row(["<td></td>"]) + "</tbody>\n</table>\n"
+  one("+---+\n|   |\n+---+\n", empty)
+  one("+---+\n+---+\n", empty)
+}
+
+// What isn't a whole drawing stays text.
+fn test_not_a_table() {
+  for text in [
+    "+---+\n| a\n+---+", "+--", "+---+\nun", "+---+\n| a |\nun", "un\n+---+\n| a |\n+---+", "+:::+\n| a |\n+---+",
+    "+---+---+\n| a | b |\n+---+   |\n| c     |\n+-------+",
+    "+---+\n| a |\n+-x-+\n| b |", "+---+\n\n| a |", "+---+\n| a |\n+-|-+", "+---+---+\n| a | b |\n+---+-|-+", "+---+---+\n| a | b |\n+-|-+---+",
+  ] {
+    let html = markdown.html(text)
+    assert_eq(grids().html(text), html)
+    assert_eq(grids().html(grids().parse(text).markdown()), html)
+  }
+}
+
+// Definitions that leave a list loose, blocks of the program, a letter whose
+// accent stands apart.
+fn test_everything_moves_with_its_cell() {
+  var set = grids()
+  set.blocks = [markdown.Block("???", "???", fn(title, body) => markdown.words(title + body))]
+  let text = "+---------+\n| - a     |\n|         |\n|   [b]:c |\n|   [b]   |\n|         |\n| - d     |\n|         |\n| ??? e   |\n| f       |\n| ???     |\n| é g     |\n+---------+\n"
+  let html = set.html(text)
+  assert_eq(html, "<table>\n<tbody>\n" + row(["<td>\n<ul>\n<li>\n<p>a</p>\n<p><a href=\"c\">b</a></p>\n</li>\n<li>\n<p>d</p>\n</li>\n</ul>\n<p>ef\n</p>\n<p>é g</p>\n</td>"]) + "</tbody>\n</table>\n")
+  assert_eq(set.html(set.parse(text).markdown()), html)
+
+  // Too deep: only its words
+  set.max_nesting = 1
+  assert_eq(set.html("+-----+\n| - a |\n+-----+\n").contains("- a"), true)
+  set.max_nesting = 3
+  assert_eq(set.html("> > +---+\n> > | - |\n> > +---+\n").contains("<ul>"), false)
+}
+
+// Attributes, notes and links work inside, and know where they stand.
+fn test_what_is_inside_is_read_as_usual() {
+  var set = grids()
+  set.footnotes = true
+  let text = "+-------------+\n| [a][b] c[^1] |\n+-------------+\n".replace(" c[^1] ", " c[^1]") + "\n[b]: /d\n[^1]: e\n"
+  let doc = set.parse(text)
+  assert_eq(doc.links()[0].url, "/d")
+  assert_eq(set.html(text).contains("<td><a href=\"/d\">a</a> c<sup"), true)
+  let high = grids().parse("+---+\n| a |\n+---+\n| b |\n+---+\n| c |\n+---+\n")
+  let first = high.place(high.nodes(markdown.Text)[0])
+  assert_eq([first.line, first.column], [2, 3])
+  let place = doc.place(doc.links()[0])
+  assert_eq([place.line, place.column, place.end_line, place.end_column], [2, 3, 2, 8])
+}
+
+// Changed by hand: rows of other lengths and nodes out of their place.
+fn test_a_table_made_by_the_program() {
+  let cell = fn(text: String, columns: Int, rows: Int) => markdown.Node(kind: markdown.Cell, columns: columns, rows: rows, children: [markdown.words(text)])
+  let table = markdown.Node(
+    kind: markdown.Table,
+    text: "grid",
+    children: [
+      markdown.Node(kind: markdown.Row, header: true, children: [cell("a", 2, 1)]),
+      markdown.Node(kind: markdown.Row, children: [cell("b", 1, 2), cell("c", 1, 1)]),
+      markdown.Node(kind: markdown.Row, children: [cell("d", 2, 9)]),
+      markdown.Node(kind: markdown.Row, footer: true, children: [cell("e", 1, 1)]),
+    ]
+  )
+  let set = grids()
+  let doc = set.parse("x").map(fn(n) => n.kind == markdown.Paragraph ? table : n)
+
+  // What's missing becomes an empty cell, and what's too much goes.
+  assert_eq(doc.markdown(), "+-----------+-----+\n| a         |     |\n+=====+=====+=====+\n| b   | c   |     |\n|     +-----+-----+\n|     | d         |\n+=====+=====+=====+\n| e   |     |     |\n+=====+=====+=====+\n")
+}

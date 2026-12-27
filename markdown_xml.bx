@@ -1,0 +1,188 @@
+/*
+  markdown_xml.bx: a tree as XML, for programs in other languages. An inner
+  part of the markdown package: use `import markdown`.
+
+  The names are those of CommonMark.dtd, and comrak's for what isn't in it.
+
+  Contents:
+    - names
+    - text
+    - nodes
+*/
+
+import markdown
+
+// ================================================================ names
+
+private fn name_of(n: markdown.Node, grid: Bool) -> String {
+  match n.kind {
+    Page -> "document"
+    Paragraph -> "paragraph"
+    Heading -> "heading"
+    Quote -> "block_quote"
+    Alert -> "alert"
+    BulletList -> "list"
+    NumberedList -> "list"
+    Item -> match n.checked {
+      some(_) -> "taskitem"
+      none -> "item"
+    }
+    CodeBlock -> "code_block"
+    HtmlBlock -> "html_block"
+    MathBlock -> "math_block"
+    Divider -> "thematic_break"
+    Table -> n.text == "grid" ? "grid_table" : "table"
+    Row -> grid ? "grid_table_row" : n.header ? "table_header" : "table_row"
+    Cell -> grid ? "grid_table_cell" : "table_cell"
+    Definitions -> "description_list"
+    Term -> "description_term"
+    Meaning -> "description_details"
+    Footnote -> "footnote_definition"
+    Directive -> "block_directive"
+    HtmlBox -> "html_box"
+    Subtext -> "subtext"
+    Text -> "text"
+    Bold -> "strong"
+    Italic -> "emph"
+    Strike -> "strikethrough"
+    Superscript -> "superscript"
+    Subscript -> "subscript"
+    Highlight -> "highlight"
+    Inserted -> "insert"
+    Underlined -> "underline"
+    Spoiler -> "spoiler"
+    Link -> "link"
+    Image -> "image"
+    Code -> "code"
+    Math -> "math"
+    HtmlTag -> "html_inline"
+    FootnoteRef -> "footnote_reference"
+    SoftBreak -> "softbreak"
+    HardBreak -> "linebreak"
+    Raw -> "raw"
+    Group -> "group"
+    Own -> "own"
+  }
+}
+
+// Kinds whose text is between the tags.
+private fn has_text(n: markdown.Node) -> Bool {
+  match n.kind {
+    Text -> true
+    Code -> true
+    CodeBlock -> true
+    HtmlBlock -> true
+    HtmlTag -> true
+    Math -> true
+    MathBlock -> true
+    Raw -> true
+    _ -> false
+  }
+}
+
+// ================================================================ text
+
+// A text inside XML. The characters that XML can't hold at all, such as a
+// bell, become the one for an unknown character.
+private fn safe(text: String) -> String {
+  var out: List[Byte] = []
+  for i in 0..text.len() {
+    let b = text.byte(i)
+    let word = match b {
+      38 -> "&amp;"
+      60 -> "&lt;"
+      62 -> "&gt;"
+      34 -> "&quot;"
+      9 -> "&#9;"
+      10 -> "\n"
+      _ -> b < 32 ? "�" : ""
+    }
+    if word == "" {
+      out.push(b)
+    }
+    for k in 0..word.len() {
+      out.push(word.byte(k))
+    }
+  }
+  out.to_bytes().to_string() ?? ""
+}
+
+private fn attribute(name: String, value: String) -> String {
+  " {name}=\"{safe(value).replace("\n", "&#10;")}\""
+}
+
+private fn some(name: String, value: String) -> String {
+  value == "" ? "" : attribute(name, value)
+}
+
+// ================================================================ nodes
+
+// What a kind of node says besides its text and its children.
+private fn details(n: markdown.Node, grid: Bool) -> String {
+  match n.kind {
+    Page -> " xmlns=\"http://commonmark.org/xml/1.0\""
+    Heading -> attribute("level", "{n.level}")
+    BulletList -> " type=\"bullet\"{attribute("tight", "{not n.loose}")}"
+    NumberedList -> {
+      let delim = n.text == ")" ? "paren" : "period"
+      " type=\"ordered\"{attribute("start", "{n.start}")}{attribute("delim", delim)}{attribute("tight", "{not n.loose}")}"
+    }
+    Item -> match n.checked {
+      some(ticked) -> attribute("completed", "{ticked}")
+      none -> ""
+    }
+    CodeBlock -> some("info", n.language)
+    Alert -> attribute("type", n.text) + some("title", n.title)
+    Directive -> attribute("info", n.text)
+    HtmlBox -> attribute("tag", n.text)
+    Math -> attribute("math_style", n.wide ? "display" : "inline")
+    MathBlock -> attribute("math_style", "display")
+    Link -> attribute("destination", n.url) + attribute("title", n.title)
+    Image -> attribute("destination", n.url) + attribute("title", n.title)
+    Footnote -> attribute("label", n.text)
+    FootnoteRef -> attribute("label", n.text)
+    Row -> grid ? attribute("section", n.header ? "header" : n.footer ? "footer" : "body") : ""
+    Cell -> some("align", n.align) + (grid ? attribute("colspan", "{n.columns}") + attribute("rowspan", "{n.rows}") : "")
+    Own -> attribute("text", n.text)
+    _ -> ""
+  }
+}
+
+private type Page {
+  positions: Bool
+  place: fn(markdown.Node) -> markdown.Place
+  parts: List[String] = []
+
+  // Each level goes two spaces in, up to 40: a deep tree stays a small file.
+  var fn node(self, n: markdown.Node, depth: Int, grid: Bool) {
+    let name = name_of(n, grid)
+    var place = ""
+    if self.positions and n.to > 0 {
+      let of = self.place
+      let at = of(n)
+      place = " sourcepos=\"{at.line}:{at.column}-{at.end_line}:{at.end_column}\""
+    }
+    let braces = some("id", n.id) + some("class", n.classes.join(" "))
+    let start = "{" ".repeat(depth > 20 ? 40 : 2 * depth)}<{name}{place}{details(n, grid)}{braces}"
+    if has_text(n) {
+      let text = n.kind == markdown.Raw ? markdown.html_of(n) : n.text
+      self.parts.push("{start} xml:space=\"preserve\">{safe(text)}</{name}>\n")
+      return
+    }
+    if n.children.len() == 0 {
+      self.parts.push("{start} />\n")
+      return
+    }
+    self.parts.push("{start}>\n")
+    for child in n.children {
+      self.node(child, depth + 1, grid or (n.kind == markdown.Table and n.text == "grid"))
+    }
+    self.parts.push("{" ".repeat(depth > 20 ? 40 : 2 * depth)}</{name}>\n")
+  }
+}
+
+fn document(root: markdown.Node, positions: Bool, place: fn(markdown.Node) -> markdown.Place) -> String {
+  var page = Page(positions, place)
+  page.node(root, 0, false)
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE document SYSTEM \"CommonMark.dtd\">\n" + page.parts.join("")
+}

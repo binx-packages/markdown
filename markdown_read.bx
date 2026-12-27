@@ -13,13 +13,16 @@
 
 import markdown
 import markdown_blocks.{BLOCK_TAGS, blocks, trim_end}
+import markdown_grid.{expand}
+import markdown_own.{found, rule_numbers}
 import markdown_flat.{
-  AT_BLANKS,
   A,
+  AT_BLANKS,
   B,
   C,
   CODE,
   D,
+  DIV,
   END,
   FOOT,
   GONE,
@@ -28,14 +31,25 @@ import markdown_flat.{
   KIND,
   LAST,
   LINE,
-  O_ANCHORS,
+  NOTE,
+  O_AUTOLINKS,
+  O_CELLS,
+  O_DEPTH,
+  O_GROWTH,
   O_IDS,
   O_IMAGES,
   O_INLINE,
   O_NAMES,
   O_NOTES,
+  O_PARENS,
+  O_RULES,
   O_SCHEMES,
+  O_SEED,
+  O_STRIKE,
+  O_TABLES,
+  O_TASKS,
   O_WORDS,
+  O_XHTML,
   PARA,
   SAFE,
   START,
@@ -43,6 +57,7 @@ import markdown_flat.{
 }
 import markdown_html.{flat_strong, html, name_number, next_part, notes_in_order, part_end}
 import markdown_inlines.{
+  AT_INNER,
   AT_AND,
   AT_BANG,
   AT_BREAK,
@@ -63,9 +78,9 @@ import markdown_inlines.{
   inlines,
 }
 import markdown_links.{AT_LINKS, char_width, definitions}
-import markdown_tables.{EMOJI, ENTITIES, FOLD, PUNCT}
+import markdown_tables.{EMOJI, ENTITIES, FOLD, PUNCT, WIDTHS}
 import markdown_text.{guarded, is_plain, one_space, plain, slug, unescaped, without_quotes}
-import markdown_words.{LENGTHS, TAGS, W_BREAK, WORDS}
+import markdown_words.{LENGTHS, TAGS, USUAL, USUAL_LENGTHS, W_BREAK, WORDS}
 import math
 
 // ================================================================ the settings as numbers
@@ -128,7 +143,7 @@ fn numbers(set: markdown.Options, raw: Int, inline: Bool) -> List[Int] {
   if set.strikethrough or set.subscript {
     o[126] = AT_MARK
   }
-  if set.superscript {
+  if set.superscript or set.inline_footnotes {
     o[94] = AT_MARK
   }
   if set.highlight {
@@ -159,7 +174,7 @@ fn numbers(set: markdown.Options, raw: Int, inline: Bool) -> List[Int] {
     one(set.strikethrough),
     one(set.tasks),
     one(set.autolinks),
-    one(set.footnotes),
+    one(set.footnotes or set.inline_footnotes),
     one(set.definitions),
     one(set.alerts),
     one(set.smart),
@@ -186,8 +201,24 @@ fn numbers(set: markdown.Options, raw: Int, inline: Bool) -> List[Int] {
     o[256 + i] = each[i]
   }
 
-  o[O_INLINE] = one(inline)
-  o[O_ANCHORS] = one(set.anchors)
+  let more = [
+    one(inline),
+    one(set.anchors),
+    one(set.fenced_quotes),
+    one(set.inline_footnotes),
+    one(set.subtext),
+    one(set.greentext),
+    one(set.directives),
+    one(set.latex_math),
+    one(set.grid_tables),
+    one(set.markdown_in_html),
+    set.cjk_breaks == markdown.Keep ? 0 : set.cjk_breaks == markdown.Between ? 1 : 2,
+    one(set.cjk_spaces),
+    one(set.cjk_emphasis),
+  ]
+  for i in 0..more.len() {
+    o[O_INLINE + i] = more[i]
+  }
 
   // ---- lists
 
@@ -203,6 +234,92 @@ fn numbers(set: markdown.Options, raw: Int, inline: Bool) -> List[Int] {
   for x in list_of_names(set.allowed_attributes) {
     o.push(x)
   }
+  if set.blocks.len() > 0 {
+    o[O_RULES] = o.len()
+    for x in rule_numbers(set.blocks) {
+      o.push(x)
+    }
+  }
+  o
+}
+
+/*
+  The numbers of the settings nobody changed, which most texts are read with:
+  what `prepare(Options())` gives, in a tenth of the time. words_test.bx
+  checks that they are the same.
+*/
+fn usual_numbers(lengths: String, inline: Bool, seed: Int) -> List[Int] {
+  var o: List[Int] = List.filled(O_WORDS + WORDS + 1 + 24, 0)
+  var at = 0
+  for k in 0..lengths.len() {
+    o[O_WORDS + k] = at
+    at += lengths.byte(k) - 35
+  }
+  o[O_WORDS + WORDS] = at
+
+  o[10] = AT_BREAK
+  o[33] = AT_BANG
+  o[34] = AT_DIRTY
+  o[38] = AT_AND
+  o[42] = AT_MARK
+  o[58] = AT_COLON
+  o[60] = AT_LESS
+  o[62] = AT_DIRTY
+  o[64] = AT_MAIL
+  o[87] = AT_W
+  o[91] = AT_OPEN
+  o[92] = AT_ESCAPE
+  o[93] = AT_CLOSE
+  o[95] = AT_MARK
+  o[96] = AT_CODE
+  o[119] = AT_W
+  o[126] = AT_MARK
+
+  o[O_TABLES] = 1
+  o[O_STRIKE] = 1
+  o[O_TASKS] = 1
+  o[O_AUTOLINKS] = 1
+  o[O_DEPTH] = 100
+  o[O_CELLS] = 500_000
+  o[O_GROWTH] = 100_000
+  o[O_XHTML] = 1
+  o[O_PARENS] = 32
+  o[O_SEED] = seed
+  o[O_INLINE] = inline ? 1 : 0
+
+  // http, https, mailto and so on, as `name_number` gives them.
+  let schemes = O_WORDS + WORDS + 1
+  o[O_SCHEMES] = schemes
+  o[schemes] = 12
+  o[schemes + 1] = 3196544098200750897
+  o[schemes + 2] = 1149044746401741409
+  o[schemes + 3] = 7559449105717595079
+  o[schemes + 4] = -2520815103411485685
+  o[schemes + 5] = -5848875382557964080
+  o[schemes + 6] = -3914879241289027992
+  o[schemes + 7] = 8932047314255743418
+  o[schemes + 8] = -4812103792409298741
+  o[schemes + 9] = 6723055891716097209
+  o[schemes + 10] = 7659255290350485461
+  o[schemes + 11] = -2070627084626615187
+  o[schemes + 12] = -2904569473643493743
+
+  // An image's
+  o[O_IMAGES] = schemes + 13
+  o[schemes + 13] = 2
+  o[schemes + 14] = 3196544098200750897
+  o[schemes + 15] = 1149044746401741409
+
+  // title, width, height, lang, dir, align and loading
+  o[O_NAMES] = schemes + 16
+  o[schemes + 16] = 7
+  o[schemes + 17] = -1876379915058036013
+  o[schemes + 18] = 5052291664612304896
+  o[schemes + 19] = -63420719264056067
+  o[schemes + 20] = 9213150686498285672
+  o[schemes + 21] = -8572110606143400250
+  o[schemes + 22] = -2798405526360757181
+  o[schemes + 23] = -4348039640057328907
   o
 }
 
@@ -244,8 +361,8 @@ private fn own_words(set: markdown.Options) -> List[String] {
     away,
     set.anchors ? " <a class=\"anchor\" href=\"#" : "",
     set.anchors ? "\" aria-hidden=\"true\">{safe(set.anchor_text)}</a>" : "",
-    set.footnotes ? safe(set.back_text) : "",
-    set.footnotes ? "{safe(set.back_label)} " : "",
+    set.footnotes or set.inline_footnotes ? safe(set.back_text) : "",
+    set.footnotes or set.inline_footnotes ? "{safe(set.back_label)} " : "",
   ]
   for k in 0..4 {
     out.push(set.smart and k < set.quotes.len() ? safe(set.quotes[k]) : "")
@@ -295,6 +412,11 @@ fn prepare(set: markdown.Options, raw: Int, inline: Bool) -> Prepared {
   add_words(numbers(set, raw, inline), set)
 }
 
+// The same for the settings nobody changed.
+fn usual(inline: Bool) -> Prepared {
+  Prepared(usual_numbers(USUAL_LENGTHS, inline, math.random_int(1, 1 << 60)), USUAL)
+}
+
 // A text that was read: what all its numbers point into, its blocks, its
 // pieces, and the settings, which also have the ids of its headings.
 type Flat {
@@ -302,6 +424,11 @@ type Flat {
   blocks: List[Int]
   pieces: List[Int]
   how: Prepared
+
+  // Where the lines that were added to the text come from (see Grown in
+  // markdown_grid), and what the program made of its own marks.
+  moved: List[Int] = []
+  own: List[markdown.Node] = []
 }
 
 /*
@@ -325,12 +452,66 @@ fn clean(text: String) -> String {
 }
 
 /*
-  Reads a clean text. For `inline` it's one paragraph, whatever its lines
-  start with.
+  Reads a clean text with the settings nobody changed: the steps that every
+  text needs. For `inline` it's one paragraph, whatever its lines start with.
 */
+fn read_usual(text: String, how: Prepared, inline: Bool) -> Flat {
+  var b = inline ? one_block(text, PARA) : blocks(text, how.numbers, BLOCK_TAGS, WIDTHS)
+  let s = b[b.len() - AT_BLANKS] < b[b.len() - 1] ? without_quotes(text, b).to_bytes().to_string() ?? "" : text
+  let d = definitions(s, b, how.numbers, [], FOLD)
+  if d[d.len() - AT_LINKS] > 0 {
+    b = without_definitions(b, d)
+  }
+  Flat(s, b, inlines(s, b, d, how.numbers, PUNCT, FOLD, ENTITIES, EMOJI), how)
+}
+
+// The blocks, without the definitions that start their paragraphs.
+private fn without_definitions(before: List[Int], d: List[Int]) -> List[Int] {
+  var b = before
+  var k = 0
+  while k < d[d.len() - AT_LINKS] {
+    // The paragraph is what comes after its definitions, if anything does.
+    let c = d[k]
+    if d[k + 1] < b[c + END] {
+      b[c + START] = d[k + 1]
+    } else {
+      b[c + KIND] = GONE
+      if c > 0 and b[c - WIDTH + KIND] == ITEM {
+        // Its box has no text any more.
+        b[c - WIDTH + B] = 0
+      }
+      let list = b[c + D] - 1
+      if list >= 0 and b[list + LAST] == c + WIDTH {
+        // The empty line before it was the list's end, not inside it.
+        b[list + C] -= 1
+      }
+    }
+    k += 2
+  }
+  b
+}
+
+// The same with any settings, and with every step they may ask for.
 fn read(text: String, set: markdown.Options, how: Prepared, inline: Bool) -> Flat {
   var s = text
-  var b = inline ? one_block(s, PARA) : blocks(s, how.numbers, BLOCK_TAGS)
+  var o = how.numbers
+  let title = set.title_block and not inline ? title_lines(s) : 0
+  var b = (
+    inline
+    ? one_block(s, PARA)
+    : blocks(title > 0 ? " ".repeat(title - 1) + s.slice(title - 1, s.len()) : s, o, BLOCK_TAGS, WIDTHS)
+  )
+  var moved: List[Int] = []
+  if set.grid_tables {
+    let grown = expand(s, b, o, WIDTHS)
+    s = grown.text
+    b = grown.blocks
+    moved = grown.moved
+  }
+  if title > 0 {
+    b = with_title(s, b, title - 1)
+    s += ".title"
+  }
   if b[b.len() - AT_BLANKS] < b[b.len() - 1] {
     s = without_quotes(s, b).to_bytes().to_string() ?? ""
   }
@@ -353,42 +534,106 @@ fn read(text: String, set: markdown.Options, how: Prepared, inline: Bool) -> Fla
     s = parts.join("")
   }
 
-  let d = definitions(s, b, how.numbers, more, FOLD)
-  var k = 0
-  while k < d[d.len() - AT_LINKS] {
-    // The paragraph is what comes after its definitions, if anything does.
-    let c = d[k]
-    if d[k + 1] < b[c + END] {
-      b[c + START] = d[k + 1]
-    } else {
-      b[c + KIND] = GONE
-      if c > 0 and b[c - WIDTH + KIND] == ITEM {
-        // Its box has no text any more.
-        b[c - WIDTH + B] = 0
-      }
-      let list = b[c + D] - 1
-      if list >= 0 and b[list + LAST] == c + WIDTH {
-        // The empty line before it was the list's end, not inside it.
-        b[list + C] -= 1
-      }
-    }
-    k += 2
-  }
+  let d = definitions(s, b, o, more, FOLD)
+  b = without_definitions(b, d)
   if set.attributes {
-    b = heading_attributes(s, b)
+    b = block_attributes(s, b)
+  }
+  var own: List[markdown.Node] = []
+  if set.marks.len() > 0 {
+    let mine = found(s, b, o, set.marks)
+    o = mine.numbers
+    own = mine.nodes
   }
 
-  var p = inlines(s, b, d, how.numbers, PUNCT, FOLD, ENTITIES, EMOJI)
+  var p = inlines(s, b, d, o, PUNCT, FOLD, ENTITIES, EMOJI)
+  if p[p.len() - AT_INNER] < p[p.len() - 1] {
+    b = with_inner_notes(b, p, s.len())
+    s += inner_names((p[p.len() - 1] - p[p.len() - AT_INNER]) / 2)
+  }
   if not set.nested_bold {
     p = flat_strong(p)
   }
-  with_contents(with_ids(Flat(s, b, p, how), set, set.attributes), set)
+  with_contents(with_ids(Flat(s, b, p, Prepared(o, how.words), moved, own), set, set.attributes), set)
+}
+
+/*
+  `% Le menu`, on the first lines: how many bytes they take, or 0. They are
+  read as empty lines, and then become the text's first heading.
+*/
+private fn title_lines(s: String) -> Int {
+  var at = 0
+  while at + 1 < s.len() and s.byte(at) == 37 and s.byte(at + 1) == 32 {
+    at += (s.slice(at, s.len()).find("\n") ?? 0) + 1
+  }
+  at
+}
+
+// The blocks, after a heading for the first `end` bytes. Its class comes
+// after the text, and its lines' `%` go away like the `>` of quotes.
+private fn with_title(s: String, b: List[Int], end: Int) -> List[Int] {
+  let nodes = b[b.len() - FOOT]
+  var out = [HEADING, 2, end, WIDTH, 1, 0, s.len(), s.len() + 6]
+  for c in 0..b.len() {
+    if c == b.len() - FOOT {
+      for k in 1..end {
+        if s.byte(k - 1) == 10 {
+          out.push(k)
+          out.push(k + 1)
+        }
+      }
+      out.push(b[c] + WIDTH)
+      out.push(b[c + 1] + WIDTH)
+      out.push(out.len() - 2)
+      break
+    }
+    let last = c < nodes and c % WIDTH == LAST
+    let list = c < nodes and c % WIDTH == D and b[c - D + KIND] == PARA and b[c] > 0
+    out.push(last or list ? b[c] + WIDTH : b[c])
+  }
+  out
+}
+
+// The blocks, with one of a footnote and its paragraph for each text that
+// `inlines` found in `^[...]`. Their names come after the text, at `names`.
+private fn with_inner_notes(b: List[Int], p: List[Int], names: Int) -> List[Int] {
+  let nodes = b[b.len() - FOOT]
+  var out = b.slice(0, nodes)
+  var at = names
+  var k = p[p.len() - AT_INNER]
+  var n = 1
+  while k < p[p.len() - 1] {
+    let me = out.len()
+    let size = "inline-{n}".len()
+    for x in [NOTE, p[k] - 2, p[k + 1], me + 2 * WIDTH, 0, at, at + size, 0] {
+      out.push(x)
+    }
+    for x in [PARA, p[k], p[k + 1], me + 2 * WIDTH, 0, 0, 0, 0] {
+      out.push(x)
+    }
+    at += size
+    k += 2
+    n++
+  }
+  let more = out.len() - nodes
+  for c in nodes..b.len() {
+    out.push(c >= b.len() - FOOT ? b[c] + more : b[c])
+  }
+  out
+}
+
+private fn inner_names(count: Int) -> String {
+  var out: List[String] = []
+  for n in 1..count + 1 {
+    out.push("inline-{n}")
+  }
+  out.join("")
 }
 
 // A text over the limit isn't read: it comes out as it is, in a `<pre>`.
 fn too_big(s: String, how: Prepared) -> Flat {
   let b = [CODE, 0, LINE, WIDTH, 0, 0, 0, 0, 0, s.len(), 0, WIDTH, WIDTH + LINE, WIDTH + LINE]
-  Flat(s, b, [0, 0, 0, 1], how)
+  Flat(s, b, [0, 0, 0, 0, 0], how)
 }
 
 // What stands before the text, between two `---` (YAML) or `+++` (TOML).
@@ -429,21 +674,31 @@ fn guard(s: String, quotes: Bool) -> String {
   guarded(s, quotes).to_bytes().to_string() ?? ""
 }
 
-// `# Menu {#menu .big}`: the braces go apart.
-private fn heading_attributes(s: String, before: List[Int]) -> List[Int] {
+// `# Menu {#menu .big}`: the braces go apart. The same after a code block's
+// language and a directive's words.
+private fn block_attributes(s: String, before: List[Int]) -> List[Int] {
   var b = before
   var c = 0
   while c < b[b.len() - FOOT] {
-    let end = b[c + END]
-    if b[c + KIND] == HEADING and end > b[c + START] and s.byte(end - 1) == 125 {
-      var k = end - 1
-      while k > b[c + START] and s.byte(k) != 123 {
-        k--
+    let kind = b[c + KIND]
+    if kind == HEADING or kind == CODE or kind == DIV {
+      let from = kind == HEADING ? START : A
+      let to = kind == HEADING ? END : B
+      let end = b[c + to]
+      if kind != HEADING {
+        b[c + C] = 0
+        b[c + D] = 0
       }
-      if braces_end(s, k, end) == end {
-        b[c + C] = k + 1
-        b[c + D] = end - 1
-        b[c + END] = trim_end(s, b[c + START], k)
+      if end > b[c + from] and s.byte(end - 1) == 125 {
+        var k = end - 1
+        while k > b[c + from] and s.byte(k) != 123 {
+          k--
+        }
+        if braces_end(s, k, end) == end {
+          b[c + C] = k + 1
+          b[c + D] = end - 1
+          b[c + to] = trim_end(s, b[c + from], k)
+        }
       }
     }
     c += WIDTH
@@ -569,7 +824,7 @@ fn with_ids(f: Flat, set: markdown.Options, braces: Bool) -> Flat {
     o.push(at)
     parts.push(whole)
   }
-  Flat(f.text, b, f.pieces, Prepared(o, parts.join("")))
+  Flat(f.text, b, f.pieces, Prepared(o, parts.join("")), f.moved, f.own)
 }
 
 // ================================================================ a table of contents
@@ -636,7 +891,7 @@ fn with_contents(f: Flat, set: markdown.Options) -> Flat {
     }
     c += WIDTH
   }
-  Flat(f.text + toc, b, f.pieces, f.how)
+  Flat(f.text + toc, b, f.pieces, f.how, f.moved, f.own)
 }
 
 // ================================================================ writing: blocks and pieces into HTML

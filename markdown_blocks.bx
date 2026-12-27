@@ -18,19 +18,25 @@
     - blocks: one line after the other
 */
 
+import markdown_grid.{grid_line, is_border, is_grid}
 import markdown_links.{definitions_end}
+import markdown_own.{rule_ends, rule_starts}
 import markdown_flat.{
   A,
   ALERT,
   B,
+  BOX,
+  BOX_READ,
   C,
   CELL,
   CODE,
   D,
   DD,
+  DIV,
   DL,
   DT,
   END,
+  GRID,
   HEADING,
   HTML,
   ITEM,
@@ -40,18 +46,27 @@ import markdown_flat.{
   MATH,
   NOTE,
   O_ALERTS,
+  O_BOXES,
   O_CELLS,
   O_DEFINITIONS,
   O_DEPTH,
+  O_DIVS,
+  O_FENCED,
+  O_GREEN,
+  O_GRIDS,
   O_MATH,
   O_NOTES,
+  O_RULES,
+  O_SUBTEXT,
   O_TABLES,
   O_TASKS,
+  OWN,
   PARA,
   QUOTE,
   ROW,
   RULE,
   START,
+  SUBTEXT,
   TABLE,
   WIDTH,
 }
@@ -69,6 +84,7 @@ import markdown_flat.{
 
 // The end of the line that `i` is in. Every text ends with a line break.
 // The processor looks at 16 bytes in a few steps, so a long line goes fast.
+@noinline
 fn line_end(s: String, i: Int, n: Int) -> Int {
   var from = i
   while from + 16 <= n {
@@ -108,7 +124,8 @@ fn trim_end(s: String, from: Int, end: Int) -> Int {
 }
 
 // How many columns of space there are from the place `p` to the byte `to`.
-private fn space(s: String, p: Int, to: Int) -> Int {
+@noinline
+fn space(s: String, p: Int, to: Int) -> Int {
   var column = (p >> 2) & 3
   var n = p & 3
   for i in p >> 4..to {
@@ -120,7 +137,7 @@ private fn space(s: String, p: Int, to: Int) -> Int {
 }
 
 // The place `columns` columns further, through spaces and tabs.
-private fn eat(s: String, p: Int, columns: Int, end: Int) -> Int {
+fn eat(s: String, p: Int, columns: Int, end: Int) -> Int {
   var i = p >> 4
   var column = (p >> 2) & 3
   var rest = p & 3
@@ -144,6 +161,7 @@ private fn eat(s: String, p: Int, columns: Int, end: Int) -> Int {
 
 // The place of the byte `to`, after the spaces from `p`, and `more` bytes
 // that aren't spaces.
+@noinline
 private fn jump(s: String, p: Int, to: Int, more: Int) -> Int {
   let column = (((p >> 2) & 3) - (p & 3) + space(s, p, to) + more) & 3
   (to + more) * 16 + column * 4
@@ -277,6 +295,39 @@ private fn marker(s: String, i: Int, end: Int, cuts: Bool) -> Int {
   number * 65536 + kind * 256 + k - i
 }
 
+/*
+  Does the line at `j` end the block of this kind whose line has `long`
+  characters? `:::` ends `:::note`, `>>>` ends `>>>`, and `</div>` a tag that
+  starts at `tag`.
+*/
+@noinline
+private fn closes(s: String, j: Int, end: Int, kind: Int, long: Int, tag: Int) -> Bool {
+  if j == end {
+    return false
+  }
+  if kind == BOX {
+    if s.byte(j) != 60 or j + 2 >= end or s.byte(j + 1) != 47 {
+      return false
+    }
+    let to = name_end(s, j + 2, end)
+    let same = tag_name(s, j + 2, to) == tag_name(s, tag + 1, name_end(s, tag + 1, s.len()))
+    return same and to < end and s.byte(to) == 62 and skip(s, to + 1, end) == end
+  }
+  if s.byte(j) != (kind == DIV ? 58 : 62) {
+    return false
+  }
+  let n = run(s, j, end)
+  n >= long and skip(s, j + n, end) == end
+}
+
+// `>>>` alone, or before `[!NOTE]`: how long it is, or 0.
+@noinline
+private fn fenced_quote(s: String, j: Int, end: Int, alerts: Int) -> Int {
+  let n = run(s, j, end)
+  let k = skip(s, j + n, end)
+  n >= 3 and (k == end or (alerts == 1 and alert(s, k, end) > 0)) ? n : 0
+}
+
 // `[^name]:` starts a footnote: where the colon is, or 0.
 @noinline
 private fn note_label(s: String, i: Int, end: Int) -> Int {
@@ -354,13 +405,17 @@ let PRE = 66693
 let STYLE = 324113157
 let TEXTAREA = 88330633290049
 
+// `markdown` and `block`, the same way.
+let MARKDOWN = 57262837134798
+let BLOCK = 36761803
+
 fn is_space(b: Int) -> Bool {
   b == 32 or b == 9 or b == 10
 }
 
 // Where a tag's name ends: letters, digits and `-`.
 @noinline
-private fn name_end(s: String, i: Int, end: Int) -> Int {
+fn name_end(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k < end and (is_letter(s.byte(k)) or is_digit(s.byte(k)) or s.byte(k) == 45) {
     k++
@@ -482,7 +537,7 @@ private fn unquoted(b: Int) -> Bool {
   numbers them, or 0. The last kind can't cut a paragraph.
 */
 @noinline
-private fn html_kind(s: String, i: Int, end: Int, tags: List[Int], cuts: Bool) -> Int {
+fn html_kind(s: String, i: Int, end: Int, tags: List[Int], cuts: Bool) -> Int {
   if i + 1 >= end {
     return 0
   }
@@ -525,6 +580,46 @@ private fn html_kind(s: String, i: Int, end: Int, tags: List[Int], cuts: Bool) -
   close > 0 and skip(s, close, end) == end ? 7 : 0
 }
 
+/*
+  `<div class="note" markdown="1">`, a line of its own whose inside is
+  Markdown: where the space before `markdown` is, or 0. Only for tags that
+  start a block and hold others.
+*/
+@noinline
+private fn open_box(s: String, i: Int, end: Int, tags: List[Int]) -> Int {
+  if i + 1 == end or not is_letter(s.byte(i + 1)) or html_kind(s, i, end, tags, true) != 6 {
+    return 0
+  }
+  let close = tag_end(s, i, end)
+  if close == 0 or s.byte(close - 2) == 47 or skip(s, close, end) != end {
+    return 0
+  }
+  var k = name_end(s, i + 1, end)
+  while true {
+    let at = skip_spaces(s, k, end)
+    if s.byte(at) == 62 {
+      return 0
+    }
+    let to = attribute_end(s, at, end)
+    if box_end(s, at, to) {
+      return k
+    }
+    k = to
+  }
+}
+
+// Is this attribute `markdown="1"`, with any quotes, or `markdown="block"`?
+@noinline
+private fn box_end(s: String, from: Int, to: Int) -> Bool {
+  if to - from < 10 or tag_name(s, from, from + 8) != MARKDOWN or s.byte(from + 8) != 61 {
+    return false
+  }
+  let quoted = s.byte(from + 9) == 34 or s.byte(from + 9) == 39
+  let start = from + (quoted ? 10 : 9)
+  let long = to - start - (quoted ? 1 : 0)
+  (long == 1 and s.byte(start) == 49) or (long == 5 and tag_name(s, start, start + 5) == BLOCK)
+}
+
 // `<![CDATA[`
 @noinline
 fn is_cdata(s: String, i: Int, end: Int) -> Bool {
@@ -542,7 +637,7 @@ fn is_cdata(s: String, i: Int, end: Int) -> Bool {
 
 // Does the line from `i` have what ends an HTML block of this kind?
 @noinline
-private fn html_ends(s: String, i: Int, end: Int, kind: Int) -> Bool {
+fn html_ends(s: String, i: Int, end: Int, kind: Int) -> Bool {
   for k in i..end {
     let b = s.byte(k)
     if kind == 1 {
@@ -637,7 +732,8 @@ private fn columns(s: String, i: Int, end: Int, column: Int) -> Int {
 // ================================================================ blocks: one line after the other
 
 // After a `>` at `j`, with the one space that belongs to it.
-private fn after_quote(s: String, p: Int, j: Int, end: Int) -> Int {
+@noinline
+fn after_quote(s: String, p: Int, j: Int, end: Int) -> Int {
   let q = jump(s, p, j, 1)
   j + 1 < end and is_space(s.byte(j + 1)) ? eat(s, q, 1, end) : q
 }
@@ -681,9 +777,10 @@ private fn box(s: String, i: Int, end: Int) -> Int {
 
 /*
   The blocks of a text whose every line ends with "\n", as markdown_flat
-  describes them. `o` is the settings, `tags` is BLOCK_TAGS.
+  describes them. `o` is the settings, `tags` is BLOCK_TAGS, and `widths` the
+  table WIDTHS.
 */
-fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
+fn blocks(s: String, o: List[Int], tags: List[Int], widths: String) -> List[Int] {
   let n = s.len()
   var nodes: List[Int] = []
   var lines: List[Int] = []
@@ -712,6 +809,8 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
   // Cells that rows left out, which the table fills.
   var filled = 0
 
+  // No drawing starts before this place: one was looked for and isn't there.
+  var no_grid = 0
   var at = 0
   while at < n {
     let end = line_end(s, at, n)
@@ -722,6 +821,12 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
 
     var ink = skip(s, at, end)
     var m = 0
+
+    // The block that this line ends: `:::`, `>>>` or `</div>`.
+    var ended = -1
+
+    // Where the text goes on: a drawn table takes all its lines at once.
+    var next = end + 1
     while m < sp {
       let c = stack[m]
       let kind = nodes[c + KIND]
@@ -730,7 +835,12 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
           ink = skip(s, p >> 4, end)
         }
         let j = ink
-        if kind == QUOTE or kind == ALERT {
+        if nodes[c + D] > 0 {
+          // The outermost fence that's not too long, but the innermost tag.
+          if (ended < 0 or kind == BOX) and space(s, p, j) < 4 and closes(s, j, end, kind, nodes[c + D], nodes[c + START]) {
+            ended = m
+          }
+        } else if kind == QUOTE or kind == ALERT {
           if j == end or s.byte(j) != 62 or space(s, p, j) > 3 {
             break
           }
@@ -748,6 +858,17 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
       }
       m++
     }
+    if ended >= 0 {
+      while sp > ended {
+        sp--
+        nodes[stack[sp] + LAST] = nodes.len()
+      }
+      leaf = 0
+      gap = -1
+      dl = -1
+      at = next
+      continue
+    }
     let whole = m == sp
 
     // ---- a block that takes its lines as they are
@@ -756,13 +877,16 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
     var take = false
     var done = false
 
-    if leaf == CODE or leaf == MATH or leaf == HTML {
+    if leaf == CODE or leaf == MATH or leaf == HTML or leaf == OWN {
       let j = skip(s, p >> 4, end)
       let indent = space(s, p, j)
       if not whole {
         leaf = 0
       } else if leaf == HTML {
         take = nodes[cur + A] < 6 or j < end
+      } else if leaf == OWN {
+        take = not rule_ends(s, j, end, o, nodes[cur + A])
+        done = not take
       } else if nodes[cur + D] == 0 {
         take = indent >= 4 or j == end
         p = take ? eat(s, p, 4, end) : p
@@ -827,10 +951,31 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
           take = true
           p = eat(s, p, 4, end)
         }
+      } else if o[O_RULES] > 0 and rule_starts(s, j, end, o) > 0 {
+        // A block of the program's.
+        let which = rule_starts(s, j, end, o)
+        kind = OWN
+        va = which >> 32
+        vb = skip(s, j + (which & 0xFFFFFFFF), end)
+        vc = trim_end(s, vb, end)
+        vd = j
+        done = true
       } else if is_letter(b) or b > 127 {
         // Text, most of the time.
       } else if b == 62 {
-        if room {
+        let long = o[O_FENCED] == 1 and room ? fenced_quote(s, j, end, o[O_ALERTS]) : 0
+        if long > 0 {
+          kind = QUOTE
+          vd = long
+          let k = skip(s, j + long, end)
+          if k < end {
+            kind = ALERT
+            va = alert(s, k, end)
+            vb = skip(s, name_end(s, k + 2, end) + 1, end)
+            vc = trim_end(s, vb, end)
+          }
+          p = end * 16
+        } else if room and (o[O_GREEN] == 0 or (j + 1 < end and is_space(s.byte(j + 1)))) {
           kind = QUOTE
           p = after_quote(s, p, j, end)
           if o[O_ALERTS] == 1 {
@@ -863,14 +1008,25 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
           done = true
         }
       } else if b == 60 {
-        va = html_kind(s, j, end, tags, leaf == PARA)
-        if va > 0 {
+        let box = o[O_BOXES] == 1 and room ? open_box(s, j, end, tags) : 0
+        va = box > 0 ? box : html_kind(s, j, end, tags, leaf == PARA)
+        if box > 0 {
+          kind = BOX
+          vb = attribute_end(s, skip(s, box, end), end)
+          vc = tag_end(s, j, end)
+
+          // It has an end of its own. Not 1: that's a tag the program trusts.
+          vd = BOX_READ
+          p = end * 16
+        } else if va > 0 {
+          vb = j
           kind = HTML
           take = true
         }
       } else if b == 36 {
         if o[O_MATH] == 1 and run(s, j, end) == 2 and skip(s, j + 2, end) == end {
           kind = MATH
+          va = j
           vc = b
           vd = 8 + indent
           done = true
@@ -903,6 +1059,52 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
           vb = j + 2
           vc = colon - 1
           p = skip(s, colon + 1, end) * 16
+        }
+      } else if b == 58 and o[O_DIVS] == 1 and room and run(s, j, end) >= 3 {
+        // `:::` alone only ends one.
+        let long = run(s, j, end)
+        va = skip(s, j + long, end)
+        if va < end {
+          kind = DIV
+          vb = trim_end(s, va, end)
+          vd = long
+          p = end * 16
+        }
+      } else if b == 45 and o[O_SUBTEXT] == 1 and j + 1 < end and s.byte(j + 1) == 35 and (j + 2 == end or is_space(s.byte(j + 2))) {
+        kind = SUBTEXT
+        from = skip(s, j + 2, end)
+        to = trim_end(s, from, end)
+        done = true
+      } else if b == 43 and o[O_GRIDS] == 1 and leaf != PARA and j + 1 < end and (s.byte(j + 1) == 45 or s.byte(j + 1) == 58) {
+        // All its lines are read here, and its cells later.
+        let first = lines.len()
+        let last = trim_end(s, j, end)
+        var line = end + 1
+        if j >= no_grid and is_border(s, j, last, 45) {
+          lines.push(j)
+          lines.push(last)
+          while line < n {
+            let stop = line_end(s, line, n)
+            let i = grid_line(s, nodes, stack, depth, indent, line, stop)
+            if i < 0 {
+              break
+            }
+            lines.push(i)
+            lines.push(trim_end(s, i, stop))
+            line = stop + 1
+          }
+        }
+        if lines.len() > first and is_grid(s, lines, first, lines.len(), widths) {
+          kind = GRID
+          va = j
+          vb = lines[lines.len() - 1]
+          from = first
+          to = lines.len()
+          next = line
+          done = true
+        } else {
+          // The lines stay in the list, where nothing asks for them.
+          no_grid = line
         }
       } else if b == 58 and o[O_DEFINITIONS] == 1 and room and (j + 1 == end or is_space(s.byte(j + 1))) {
         // `: text` after a paragraph makes each of its lines a term.
@@ -997,7 +1199,7 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
       // `>` or the margin; or it's a row of the table before it.
       if kind == 0 {
         to = trim_end(s, j, end)
-        if leaf == PARA and not opened {
+        if leaf == PARA and not opened and (whole or o[O_GREEN] == 0) {
           nodes[cur + END] = to
           if quotes > 0 {
             blanks.push(at)
@@ -1093,9 +1295,11 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
         }
         rn = 1
         para_sp = sp
-      } else if kind == CODE or kind == HTML or kind == MATH {
+      } else if kind == CODE or kind == HTML or kind == MATH or kind == OWN {
         from = lines.len()
         to = from
+      } else if kind < PARA {
+        from = j
       }
 
       cur = nodes.len()
@@ -1115,7 +1319,7 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
           stack[sp] = cur
         }
         sp++
-      } else if kind != HEADING and kind != RULE {
+      } else if kind != HEADING and kind != RULE and kind != SUBTEXT and kind != GRID {
         leaf = kind
       }
     }
@@ -1193,7 +1397,7 @@ fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
       leaf = 0
     }
     gap = blank and not opened ? quotes : -1
-    at = end + 1
+    at = next
   }
 
   while sp > 0 {

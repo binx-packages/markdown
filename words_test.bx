@@ -86,6 +86,18 @@ fn test_the_words_are_numbered_in_order() {
     markdown_words.W_BACK_SUP, markdown_words.W_ALERT, markdown_words.W_ALERT_TITLE,
     markdown_words.W_CLASS, markdown_words.W_ID, markdown_words.W_AMP, markdown_words.W_LT,
     markdown_words.W_GT, markdown_words.W_QUOT, markdown_words.W_APOS, markdown_words.W_SPACES,
+    markdown_words.W_TABLE_ONLY,
+    markdown_words.W_THEAD,
+    markdown_words.W_TFOOT,
+    markdown_words.W_TFOOT_END,
+    markdown_words.W_COLUMNS,
+    markdown_words.W_ROWS,
+    markdown_words.W_DIV,
+    markdown_words.W_SUBTEXT,
+    markdown_words.W_SUBTEXT_END,
+    markdown_words.W_PRE_CODE,
+    markdown_words.W_END_TAG,
+    markdown_words.W_CODE_ONLY,
     markdown_words.W_BREAK, markdown_words.W_RULE, markdown_words.W_SOFT, markdown_words.W_SLASH,
     markdown_words.W_LANGUAGE, markdown_words.W_PREFIX, markdown_words.W_LINK_MORE,
     markdown_words.W_AWAY_MORE, markdown_words.W_ANCHOR, markdown_words.W_ANCHOR_END,
@@ -104,6 +116,18 @@ fn test_the_words_are_numbered_in_order() {
 
 // ================================================================ the settings as numbers
 
+// What `html(text)` starts from is what the settings would have given.
+fn test_the_usual_numbers() {
+  for inline in [false, true] {
+    let slow = markdown_read.prepare(markdown.Options(), 0, inline)
+    let quick = markdown_read.usual(inline)
+    assert_eq(quick.words, slow.words)
+    var numbers = quick.numbers
+    numbers[markdown_flat.O_SEED] = slow.numbers[markdown_flat.O_SEED]
+    assert_eq(numbers, slow.numbers)
+  }
+}
+
 // The numbers that aren't CommonMark's.
 fn one(set: markdown.Options) -> List[Int] {
   let plain = markdown_read.numbers(markdown.commonmark(), 0, false)
@@ -114,8 +138,10 @@ fn one(set: markdown.Options) -> List[Int] {
       changed.push(k)
     }
   }
-  if other[markdown_flat.O_ANCHORS] == 1 {
-    changed.push(markdown_flat.O_ANCHORS)
+  for k in markdown_flat.O_ANCHORS..markdown_flat.O_RULES {
+    if plain[k] != other[k] {
+      changed.push(k)
+    }
   }
   changed
 }
@@ -185,6 +211,39 @@ fn test_each_setting_has_its_number() {
   set.anchors = true
   assert_eq(one(set), [markdown_flat.O_ANCHORS])
   set.anchors = false
+  set.fenced_quotes = true
+  assert_eq(one(set), [markdown_flat.O_FENCED])
+  set.fenced_quotes = false
+  set.inline_footnotes = true
+  assert_eq(one(set), [markdown_flat.O_NOTES, markdown_flat.O_INNER_NOTES])
+  set.inline_footnotes = false
+  set.subtext = true
+  assert_eq(one(set), [markdown_flat.O_SUBTEXT])
+  set.subtext = false
+  set.greentext = true
+  assert_eq(one(set), [markdown_flat.O_GREEN])
+  set.greentext = false
+  set.directives = true
+  assert_eq(one(set), [markdown_flat.O_DIVS])
+  set.directives = false
+  set.latex_math = true
+  assert_eq(one(set), [markdown_flat.O_LATEX])
+  set.latex_math = false
+  set.grid_tables = true
+  assert_eq(one(set), [markdown_flat.O_GRIDS])
+  set.grid_tables = false
+  set.markdown_in_html = true
+  assert_eq(one(set), [markdown_flat.O_BOXES])
+  set.markdown_in_html = false
+  set.cjk_spaces = true
+  assert_eq(one(set), [markdown_flat.O_CJK_SPACES])
+  set.cjk_spaces = false
+  set.cjk_emphasis = true
+  assert_eq(one(set), [markdown_flat.O_CJK_MARKS])
+  set.cjk_emphasis = false
+  set.cjk_breaks = markdown.Between
+  assert_eq(one(set), [markdown_flat.O_CJK_BREAKS])
+  set.cjk_breaks = markdown.Keep
   set.xhtml = false
   assert_eq(one(set), [markdown_flat.O_XHTML])
   set.xhtml = true

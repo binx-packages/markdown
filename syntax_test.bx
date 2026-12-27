@@ -1,0 +1,165 @@
+/*
+  syntax_test.bx: what comrak, goldmark and gomarkdown add to Markdown, one
+  setting after the other. The texts were checked against comrak 1.4 where it
+  has the same thing.
+*/
+
+import markdown
+
+fn one(set: markdown.Options, text: String, html: String) {
+  assert_eq(set.html(text), html)
+
+  // The tree gives the same, and so does the text written again.
+  assert_eq(set.parse(text).map(fn(n) => n).html(), html)
+  let tidy = set.parse(text).markdown()
+  assert_eq(set.html(tidy), html)
+  assert_eq(set.format(tidy), tidy)
+}
+
+// ================================================================ blocks
+
+fn test_quotes_between_two_lines() {
+  let set = markdown.Options(fenced_quotes: true, alerts: true)
+  one(set, ">>>\nun\n\n- deux\n>>>\ntrois\n", "<blockquote>\n<p>un</p>\n<ul>\n<li>deux</li>\n</ul>\n</blockquote>\n<p>trois</p>\n")
+
+  // A longer fence holds a shorter one.
+  one(set, ">>>>\n>>>\nun\n>>>\ndeux\n>>>>\n", "<blockquote>\n<blockquote>\n<p>un</p>\n</blockquote>\n<p>deux</p>\n</blockquote>\n")
+  one(set, ">>> [!TIP] Truc\nun\n>>>\n", "<div class=\"markdown-alert markdown-alert-tip\">\n<p class=\"markdown-alert-title\">Truc</p>\n<p>un</p>\n</div>\n")
+  one(set, ">>> un\n", "<blockquote>\n<blockquote>\n<blockquote>\n<p>un</p>\n</blockquote>\n</blockquote>\n</blockquote>\n")
+
+  // Without an end it goes on; code inside keeps its lines.
+  one(set, ">>>\n```\n>>\n```\n", "<blockquote>\n<pre><code>&gt;&gt;\n</code></pre>\n</blockquote>\n")
+  one(markdown.Options(), ">>>\n", "<blockquote>\n<blockquote>\n<blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n")
+}
+
+fn test_directives() {
+  let set = markdown.Options(directives: true, attributes: true)
+  one(set, "::: note\n*un*\n:::\n", "<div class=\"note\">\n<p><em>un</em></p>\n</div>\n")
+  one(set, "::::note \"grande\" \{.b #i}\n:::x\nun\n:::\n::::\n", "<div class=\"note &quot;grande&quot; b\" id=\"i\">\n<div class=\"x\">\n<p>un</p>\n</div>\n</div>\n")
+  one(set, ":::\n\nun :::note\n", "<p>:::</p>\n<p>un :::note</p>\n")
+  one(set, "    :::note\n", "<pre><code>:::note\n</code></pre>\n")
+  one(markdown.Options(), "::: note\n", "<p>::: note</p>\n")
+}
+
+fn test_small_print() {
+  let set = markdown.Options(subtext: true)
+  one(set, "-# *Taxes* en sus\nun", "<p><sub><em>Taxes</em> en sus</sub></p>\n<p>un</p>\n")
+  one(set, "un\n-#\n-#deux", "<p>un</p>\n<p><sub></sub></p>\n<p>-#deux</p>\n")
+  one(markdown.Options(), "-# un", "<p>-# un</p>\n")
+  assert_eq(set.text("-# *Taxes* en sus"), "Taxes en sus")
+}
+
+fn test_green_text() {
+  let set = markdown.Options(greentext: true)
+  one(set, ">un\n>>deux\n\n> trois\n>\n> quatre\n", "<p>&gt;un\n&gt;&gt;deux</p>\n<blockquote>\n<p>trois</p>\n<p>quatre</p>\n</blockquote>\n")
+
+  // No line without its mark goes on with a quote.
+  one(set, "> un\ndeux\n", "<blockquote>\n<p>un</p>\n</blockquote>\n<p>deux</p>\n")
+}
+
+fn test_title_block() {
+  let set = markdown.Options(title_block: true)
+  one(set, "% Le *menu*\n% de Montréal\nun\n", "<h1 class=\"title\">Le <em>menu</em>\nde Montréal</h1>\n<p>un</p>\n")
+  one(set, "% Un\n\n[a]: /b\n\n- [a]\n\n- c\n", "<h1 class=\"title\">Un</h1>\n<ul>\n<li>\n<p><a href=\"/b\">a</a></p>\n</li>\n<li>\n<p>c</p>\n</li>\n</ul>\n")
+  one(set, "un\n\n% deux\n", "<p>un</p>\n<p>% deux</p>\n")
+  one(set, "%un\n", "<p>%un</p>\n")
+}
+
+fn test_markdown_inside_html() {
+  let set = markdown.Options(markdown_in_html: true)
+  one(set, "<div class=\"a\" markdown=\"1\">\n*un*\n</div>\ndeux\n", "&lt;div class=&quot;a&quot;&gt;\n<p><em>un</em></p>\n&lt;/div&gt;\n<p>deux</p>\n")
+  for text in [
+    "<div markdown=\"0\">\n*un*\n</div>\n", "<div class=\"markdown\">\n*un*\n</div>\n", "<b markdown=\"1\">\n*un*\n</b>\n",
+    "<div markdown=\"1\"/>\n*un*\n", "<div markdown=\"1\"> *un*\n", "<div markdown=\"1\"\n", "<!-- markdown=\"1\" -->\n",
+  ] {
+    assert_eq(set.html(text), markdown.html(text))
+  }
+
+  // One inside the other; each tag ends its own.
+  let text = "<section markdown=1>\n<div markdown='block'>\n\n- un\n\n</div>\n<p>deux</p>\n</section>\ntrois\n"
+  let html = "<section>\n<div>\n<ul>\n<li>un</li>\n</ul>\n</div>\n<p>deux</p>\n</section>\n<p>trois</p>\n"
+  assert_eq(set.trusted_html("<section markdown=1>\n<div markdown='block'>\n\n- un\n\n</div>\n<p>deux</p>\n</section>\ntrois\n"), html)
+  let doc = set.parse_trusted("<section markdown=1>\n<div markdown='block'>\n\n- un\n\n</div>\n<p>deux</p>\n</section>\ntrois\n")
+  assert_eq(doc.map(fn(n) => n).html(), html)
+  assert_eq(set.html(doc.markdown()), set.html(text))
+
+  // Left out, or without GitHub's bad tags.
+  var out = set
+  out.raw_html = markdown.Remove
+  assert_eq(out.html("<div markdown=1>\n*un*\n</div>\n"), "<p><em>un</em></p>\n")
+  out.filter_tags = true
+  assert_eq(out.trusted_html("<div markdown=1>\n*un*\n</div>\n"), "<div>\n<p><em>un</em></p>\n</div>\n")
+}
+
+// ================================================================ in a sentence
+
+let NOTE = "<sup class=\"footnote-ref\"><a href=\"#fn-inline-1\" id=\"fnref-inline-1\" data-footnote-ref>1</a></sup>"
+
+fn test_footnotes_in_their_sentence() {
+  let set = markdown.Options(inline_footnotes: true)
+  let html = set.html("Un^[le *premier* [a](/b)] deux.\n")
+  assert_eq(html.contains("<p>Un{NOTE} deux.</p>"), true)
+  assert_eq(html.contains("<p>le <em>premier</em> <a href=\"/b\">a</a> <a href=\"#fnref-inline-1\""), true)
+  for text in [
+    "Un^[le *premier* [a](/b)] deux.\n", "a *b^[c* d] e* \"f ^[g \"h] i", "^[a ^[b] c]", "^[a] ^[b]\n\n^[c]", "^[[^1]]\n\n[^1]: un\n", "^^[a](/b)",
+  ] {
+    let doc = set.parse(text)
+    assert_eq(doc.map(fn(n) => n).html(), set.html(text))
+    assert_eq(set.html(doc.markdown()), set.html(text))
+  }
+  assert_eq(set.format("Un^[le *premier* [a](/b)] deux."), "Un^[le *premier* [a](/b)] deux.\n")
+
+  // What isn't one
+  one(set, "^[] ^[ ] ^[a ^ [b]", "<p>^[] ^[ ] ^[a ^ [b]</p>\n")
+  one(markdown.Options(), "a^[b]", "<p>a^[b]</p>\n")
+
+  // Two places that ask for the same one keep it apart.
+  let twice = set.parse("a^[b]").map(fn(n) => n.kind == markdown.FootnoteRef ? markdown.group([n, n]) : n)
+  assert_eq(twice.markdown(), "a[^inline-1][^inline-1]\n\n[^inline-1]: b\n")
+}
+
+fn test_attributes_on_code() {
+  let set = markdown.Options(attributes: true)
+  one(set, "`a`\{.php #b} `c`\{ `d` \{.e}", "<p><code class=\"php\" id=\"b\">a</code> <code>c</code>\{ <code>d</code> \{.e}</p>\n")
+  one(set, "```php \{.a title=\"b\"}\nc\n```\n", "<pre class=\"a\" title=\"b\"><code class=\"language-php\">c\n</code></pre>\n")
+  one(set, "```\{#a}\nc\n```\n", "<pre id=\"a\"><code>c\n</code></pre>\n")
+  one(set, "| a |\n| - |\n| `b\\|c`\{.d} |\n", "<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code class=\"d\">b|c</code></td>\n</tr>\n</tbody>\n</table>\n")
+  one(set, "![x `a`\{.b}](/c)", "<p><img src=\"/c\" alt=\"x a\" /></p>\n")
+  assert_eq(set.text("un `a\n b`\{.c}"), "un a b")
+}
+
+fn test_formulas_of_latex() {
+  let set = markdown.Options(latex_math: true)
+  one(set, "\\(a<b\\) et \\[c\\]", "<p><span class=\"math math-inline\">a&lt;b</span> et <span class=\"math math-display\">c</span></p>\n")
+  one(set, "\\(a \\[b", "<p>(a [b</p>\n")
+  one(set, "[a](/b) \\\\(c\\\\)", "<p><a href=\"/b\">a</a> \\(c\\)</p>\n")
+  one(markdown.Options(latex_math: true, math: true), "$a$ \\(b $\\) \\[\nc\n\\] \\(d\\)5", "<p><span class=\"math math-inline\">a</span> <span class=\"math math-inline\">b $</span> <span class=\"math math-display\">\nc\n</span> <span class=\"math math-inline\">d</span>5</p>\n")
+}
+
+// ================================================================ Chinese, Japanese and Korean
+
+fn test_line_breaks_between_words_without_spaces() {
+  var set = markdown.Options()
+  one(set, "東京\n大阪", "<p>東京\n大阪</p>\n")
+  set.cjk_breaks = markdown.Between
+  one(set, "東京\n大阪\nun\n京都\nab", "<p>東京大阪\nun\n京都\nab</p>\n")
+  one(set, "서울\n부산", "<p>서울\n부산</p>\n")
+  one(set, "a​\nb", "<p>a​b</p>\n")
+  one(set, "東京  \n大阪", "<p>東京<br />\n大阪</p>\n")
+  set.cjk_breaks = markdown.Beside
+  one(set, "東京\nun\n大阪", "<p>東京un大阪</p>\n")
+}
+
+fn test_marks_beside_words_without_spaces() {
+  let text = "これは**「東京」**です。**서울(首都)**은"
+  assert_eq(markdown.html(text).contains("<strong>「"), false)
+  one(markdown.Options(cjk_emphasis: true), text, "<p>これは<strong>「東京」</strong>です。<strong>서울(首都)</strong>은</p>\n")
+  one(markdown.Options(cjk_emphasis: true), "a*\"b\"*c", "<p>a*&quot;b&quot;*c</p>\n")
+  one(markdown.Options(cjk_spaces: true), "東京\\ **大阪**", "<p>東京<strong>大阪</strong></p>\n")
+  one(markdown.Options(cjk_spaces: true), "\\ \na\n\\ \nb\\ c", "<p>\na\n\nbc</p>\n")
+  one(markdown.Options(cjk_spaces: true), "a\n\\ **", "<p>a\n**</p>\n")
+
+  // A break that stays, though its letters are Japanese
+  one(markdown.Options(cjk_breaks: markdown.Beside), "&#26481;\n&#26481;\nb", "<p>東\n東\nb</p>\n")
+  one(markdown.Options(cjk_breaks: markdown.Between), "&#26481;\n&#26481;\n*a*\n東", "<p>東\n東\n<em>a</em>\n東</p>\n")
+}

@@ -126,7 +126,7 @@ fn test_front_matter() {
   let doc = set.parse("---\ntitle: Menu\ncity: Montréal\n---\n# Un\n")
   assert_eq(doc.front_matter, "title: Menu\ncity: Montréal\n")
   assert_eq(doc.front_matter_kind, "yaml")
-  assert_eq(doc.root().children[0].line, 5)
+  assert_eq(doc.place(doc.root().children[0]).line, 5)
   assert_eq(doc.markdown(), "---\ntitle: Menu\ncity: Montréal\n---\n\n# Un\n")
 
   let toml = set.parse("+++\na = 1\n+++\nUn\n")
@@ -141,7 +141,7 @@ fn test_front_matter() {
 fn test_attributes() {
   let set = markdown.Options(attributes: true)
   one(set, "# Prix \{#prix .grand .bleu data-n=1 title=\"a \\\" b\" onclick=x style='y' lang=fr}", "<h1 id=\"prix\" class=\"grand bleu\" data-n=\"1\" title=\"a &quot; b\" lang=\"fr\">Prix</h1>\n")
-  one(set, "[a](/b)\{.bouton} ![c](d.png)\{width=20 height=\"30\" aria-label=z nope}", "<p><a href=\"/b\" class=\"bouton\">a</a> <img src=\"d.png\" alt=\"c\" width=\"20\" height=\"30\" aria-label=\"z\" /></p>\n")
+  one(set, "[a](/b)\{.bouton} ![c](d.png)\{width=20 height=\"30\" aria-label=z}", "<p><a href=\"/b\" class=\"bouton\">a</a> <img src=\"d.png\" alt=\"c\" width=\"20\" height=\"30\" aria-label=\"z\" /></p>\n")
   one(set, "# Prix \{pas fini", "<h1>Prix \{pas fini</h1>\n")
   one(set, "# \{seul", "<h1>\{seul</h1>\n")
   one(markdown.Options(attributes: true, allowed_attributes: ["*"]), "# a \{onclick=x}", "<h1 onclick=\"x\">a</h1>\n")

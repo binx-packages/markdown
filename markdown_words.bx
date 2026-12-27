@@ -107,42 +107,54 @@ let W_GT = 95
 let W_QUOT = 96
 let W_APOS = 97
 let W_SPACES = 98
+let W_TABLE_ONLY = 99
+let W_THEAD = 100
+let W_TFOOT = 101
+let W_TFOOT_END = 102
+let W_COLUMNS = 103
+let W_ROWS = 104
+let W_DIV = 105
+let W_SUBTEXT = 106
+let W_SUBTEXT_END = 107
+let W_PRE_CODE = 108
+let W_END_TAG = 109
+let W_CODE_ONLY = 110
 
 // What the settings say comes after them.
-let W_BREAK = 99
-let W_RULE = 100
-let W_SOFT = 101
-let W_SLASH = 102
-let W_LANGUAGE = 103
-let W_PREFIX = 104
-let W_LINK_MORE = 105
-let W_AWAY_MORE = 106
-let W_ANCHOR = 107
-let W_ANCHOR_END = 108
-let W_ARROW = 109
-let W_BACK_WORDS = 110
-let W_QUOTE_1 = 111
-let W_QUOTE_2 = 112
-let W_QUOTE_3 = 113
-let W_QUOTE_4 = 114
-let W_NAME_1 = 115
-let W_NAME_2 = 116
-let W_NAME_3 = 117
-let W_NAME_4 = 118
-let W_NAME_5 = 119
-let W_ALERT_1 = 120
-let W_ALERT_2 = 121
-let W_ALERT_3 = 122
-let W_ALERT_4 = 123
-let W_ALERT_5 = 124
+let W_BREAK = 111
+let W_RULE = 112
+let W_SOFT = 113
+let W_SLASH = 114
+let W_LANGUAGE = 115
+let W_PREFIX = 116
+let W_LINK_MORE = 117
+let W_AWAY_MORE = 118
+let W_ANCHOR = 119
+let W_ANCHOR_END = 120
+let W_ARROW = 121
+let W_BACK_WORDS = 122
+let W_QUOTE_1 = 123
+let W_QUOTE_2 = 124
+let W_QUOTE_3 = 125
+let W_QUOTE_4 = 126
+let W_NAME_1 = 127
+let W_NAME_2 = 128
+let W_NAME_3 = 129
+let W_NAME_4 = 130
+let W_NAME_5 = 131
+let W_ALERT_1 = 132
+let W_ALERT_2 = 133
+let W_ALERT_3 = 134
+let W_ALERT_4 = 135
+let W_ALERT_5 = 136
 
-let WORDS = 125
+let WORDS = 137
 
 // The tags one after the other, a line of this file for each kind.
 let TAGS = (
   "<p></p>\n<blockquote>\n</blockquote>\n<ul>\n</ul>\n<ol>\n<ol start=\"</ol>\n<li></li>\n"
   + "<input disabled=\"\" type=\"checkbox\"> "
-  + "<input checked=\"\" disabled=\"\" type=\"checkbox\"> <h</h>>\n<pre><code class=\""
+  + "<input checked=\"\" disabled=\"\" type=\"checkbox\"> <h</h>>\n<pre class=\""
   + "</code></pre>\n<div class=\"math math-display\"></div>\n<table>\n<thead>\n</thead>\n"
   + "<tbody>\n</tbody>\n</table>\n<tr>\n</tr>\n<th</th>\n<td</td>\n align=\"left\""
   + " align=\"center\" align=\"right\"<dl>\n</dl>\n<dt></dt>\n<dd></dd>\n<code></code><a"
@@ -155,8 +167,15 @@ let TAGS = (
   + "\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\""
   + "\" aria-label=\"\"><sup class=\"footnote-ref\"><div class=\"markdown-alert markdown-alert-"
   + "\">\n<p class=\"markdown-alert-title\"> class=\" id=\"&amp;&lt;&gt;&quot;&#x27;    "
+  + "<table>\n<thead>\n<tfoot>\n</tfoot>\n colspan=\" rowspan=\"<div class=\""
+  + "<p><sub></sub></p>\n><code</<code"
 )
 
 // How long each of them is, a character for each: `#` is 0, `$` is 1, and so
 // on. As a list of numbers it would be made again for every text.
-let LENGTHS = "#&(01()(.)')GR%&$%-+1B*3,+,,()&)&)021()')'))*%*'$+-***BC*'(+,()()())*()&'9*G)7-&)S4+-o1%=MF+((''))'"
+let LENGTHS = "#&(01()(.)')GR%&$%'+1B*3,+,,()&)&)021()')'))*%*'$+-***BC*'(+,()()())*()&'9*G)7-&)S4+-o1%=MF+((''))'+++,--/+.)%("
+
+// The words of the settings nobody changed, with TAGS before them, and how
+// long each is: they don't have to be put together for every text.
+let USUAL = TAGS + "<br />\n<hr />\n\n />language-"
+let USUAL_LENGTHS = LENGTHS + "**$&,#####################"

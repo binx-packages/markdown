@@ -1,0 +1,135 @@
+/*
+  format_test.bx: a formatted text always says the same as before, however
+  strange it is. The texts are made of pieces in any order, always the same
+  ones; many millions of others were tried while the package was written.
+*/
+
+import markdown
+
+// The `k`th throw of a die for the text number `i`: looks random, and is the
+// same every time.
+fn throw(i: Int, k: Int, sides: Int) -> Int {
+  var x = i * 1_000_003 + k * 7_919 + 1
+  for _ in 0..3 {
+    x = (x * 1_103_515_245 + 12_345) % 2_147_483_648
+    x = x ^ (x >> 13)
+  }
+  x % sides
+}
+
+fn mixed(i: Int, pieces: List[String], max: Int) -> String {
+  var out = ""
+  for k in 1..2 + throw(i, 0, max) {
+    out += pieces[throw(i, k, pieces.len())]
+  }
+  out
+}
+
+fn says_the_same(set: markdown.Options, text: String) {
+  let html = set.html(text)
+  let doc = set.parse(text)
+  let tidy = doc.markdown()
+  if doc.map(fn(n) => n).html() != html or set.html(tidy) != html {
+    assert_eq("{text}\n->\n{tidy}", "the same")
+  }
+  assert_eq(set.html(set.format(text)), html)
+}
+
+fn test_marks_in_any_order() {
+  let sets = [markdown.commonmark(), markdown.Options(), markdown.everything()]
+  for i in 0..6000 {
+    says_the_same(sets[i % 3], mixed(i, ["*", "_", "**", "__", "a", " ", "*", "_", "é", ".", "\n", "`b`", "[c](/d)"], 14))
+  }
+}
+
+fn test_marks_of_every_setting_in_any_order() {
+  let set = markdown.everything()
+  for i in 0..3000 {
+    says_the_same(set, mixed(i, ["*", "_", "~", "~~", "^", "==", "++", "||", "a", " ", "é", "$", "^[b]", "\\", "\n", "1", "[c]", ":+1:", "\""], 12))
+  }
+}
+
+fn test_lines_in_any_order() {
+  let sets = [markdown.commonmark(), markdown.Options(), markdown.everything()]
+  let pieces = [
+    "a\n", "\n", "- ", "* ", "1. ", "2) ", "> ", "    ", "  ", "# b\n", "---\n", "===\n", "```\n", "~~~ c\n", "| d | e |\n", "| - | -: |\n", "[x] ", "[f]: /g\n", "[f]\n",
+    "\t", "a", "\n\n", "+ ",
+  ]
+  for i in 0..6000 {
+    says_the_same(sets[i % 3], mixed(i, pieces, 12))
+  }
+}
+
+fn test_lines_of_every_setting_in_any_order() {
+  let set = markdown.everything()
+  let pieces = [
+    "a\n", "\n", "- ", "> ", "    ", ">>>\n", ">>> [!TIP]\n", "::: n\n", ":::\n", ":::: n \{.b}\n", "-# c\n", "% d\n", "$$\n", "+---+\n", "| e |\n", "+===+\n", ": f\n", "[^1]\n", "[^1]: g\n",
+    "\\(h\\)", "```x \{#i}\n", "```\n", "\n\n", "[TOC]\n", "[!NOTE] j\n",
+  ]
+  for i in 0..4000 {
+    says_the_same(set, mixed(i, pieces, 12))
+  }
+}
+
+// ================================================================ drawings with a mistake
+
+fn test_drawings_with_a_mistake() {
+  let set = markdown.Options(grid_tables: true, definitions: true)
+  let good = "+---+:-:+----+\n| a | b | - c|\n|   +---+    |\n|   | d | - e|\n+===+===+====+\n| [f]: /g    |\n| - [f]      |\n|            |\n| - h        |\n+---+---+----+\n"
+  for i in 0..3000 {
+    var text = good.to_bytes().to_list()
+    for k in 0..1 + throw(i, 0, 2) {
+      let other = "+-| =:a\n"
+      text[throw(i, 2 * k + 1, text.len())] = other.byte(throw(i, 2 * k + 2, other.len()))
+    }
+    says_the_same(set, text.to_bytes().to_string() ?? "")
+  }
+}
+
+// ================================================================ lines that could start something else
+
+fn test_words_that_look_like_your_block() {
+  let block = fn(start: String) => markdown.Options(blocks: [markdown.Block(start, "", fn(title, _) => markdown.words(title))])
+  for start in ["???", "note", "é"] {
+    let set = block(start)
+    let doc = set.parse("a").map(fn(n) => n.kind == markdown.Text ? markdown.words("{start} b") : n)
+    assert_eq(set.html(doc.markdown()), "<p>{start} b</p>\n")
+  }
+}
+
+// The few sentences that only their own words can say.
+fn test_sentences_that_stay_as_they_were() {
+  let set = markdown.everything()
+  for text in ["______a*__.__ b^[c]", "______a\n   *__.__", "______a*__.__", "# - ______a*__.__ b^[c]"] {
+    says_the_same(set, text)
+  }
+}
+
+// ================================================================ nodes that a program made
+
+fn nowhere(node: markdown.Node) -> markdown.Node {
+  var one = node
+  one.to = 0
+  one
+}
+
+// Without its place in a text, a sentence that only its own words can say is
+// written as well as it can be.
+fn test_a_strange_sentence_of_the_program() {
+  let doc = markdown.everything().parse("______a*__.__")
+  assert_eq(doc.markdown(), "______a*__.__\n")
+  assert_eq(doc.map(nowhere).markdown(), "\\_\\_____a\\*__.__\n")
+}
+
+// And when a word of it changed, its old words don't come back.
+fn test_a_strange_sentence_that_changed() {
+  let doc = markdown.everything().parse("______a*__.__ b^[c]")
+    .map(fn(n) => n.text == " b" ? markdown.Node(kind: markdown.Text, text: " d", from: n.from, to: n.to) : n)
+  assert_eq(doc.markdown().contains("d^[c]"), true)
+}
+
+fn test_a_tag_that_is_none() {
+  let set = markdown.Options(markdown_in_html: true)
+  let doc = set.parse("a").map(fn(n) => n.kind == markdown.Paragraph ? markdown.Node(kind: markdown.HtmlBox, text: "<div", children: [n]) : n)
+  assert_eq(doc.html(), "<p>a</p>\n")
+}

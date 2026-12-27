@@ -1,0 +1,195 @@
+/*
+  own_test.bx: marks and blocks that a program adds, settings used many
+  times, the places of the nodes, and the tree as XML.
+*/
+
+import fs
+import http
+import markdown
+
+// ================================================================ marks and blocks of the program
+
+// `@ana`: who it is
+fn person(text: String, at: Int) -> markdown.Found? {
+  var end = at + 1
+  while end < text.len() and text.byte(end) >= 97 and text.byte(end) <= 122 {
+    end++
+  }
+  if end == at + 1 {
+    return none
+  }
+  let name = text.slice(at + 1, end)
+  markdown.Found(end, markdown.Node(kind: markdown.Link, url: "/people/{name}", children: [markdown.words("@{name}")]))
+}
+
+// `@@`: another mark that starts the same way
+fn two(_: String, at: Int) -> markdown.Found? {
+  markdown.Found(at + 2, markdown.words("deux"))
+}
+
+fn details(title: String, body: String) -> markdown.Node {
+  markdown.group([
+    markdown.raw("<details><summary>" + http.escape(title) + "</summary>\n"),
+    markdown.parse(body).root(),
+    markdown.raw("</details>\n"),
+  ])
+}
+
+fn mine() -> markdown.Options {
+  markdown.Options(
+    marks: [markdown.Mark("@", person), markdown.Mark("@@", two), markdown.Mark("", two)],
+    blocks: [markdown.Block("???", "???", details), markdown.Block("!!", "", fn(title, body) => markdown.words("{title}|{body}")), markdown.Block("", "", details)]
+  )
+}
+
+fn one(text: String, html: String) {
+  let set = mine()
+  assert_eq(set.html(text), html)
+  let doc = set.parse(text)
+  assert_eq(doc.html(), html)
+  assert_eq(set.html(doc.markdown()), html)
+  assert_eq(set.html(set.format(text)), html)
+}
+
+fn test_marks_of_your_own() {
+  let ana = "<a href=\"/people/ana\">@ana</a>"
+  one("Bonjour **@ana** et @, @@ `@ana` \\@ana\n", "<p>Bonjour <strong>{ana}</strong> et @, deux <code>@ana</code> @ana</p>\n")
+  one("# @ana\n\n| @ana |\n| --- |\n| @ana@ana |\n", "<h1>{ana}</h1>\n<table>\n<thead>\n<tr>\n<th>{ana}</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>{ana}{ana}</td>\n</tr>\n</tbody>\n</table>\n")
+  one("[a](/@ana) <https://a.example/@ana>", "<p><a href=\"/@ana\">a</a> <a href=\"https://a.example/@ana\">https://a.example/@ana</a></p>\n")
+  assert_eq(mine().inline("Allô @ana"), "Allô {ana}")
+  assert_eq(mine().text("Allô @ana"), "Allô @ana")
+  assert_eq(mine().format("a @ana\n***\n"), "a @ana\n\n---\n")
+}
+
+// The names of headings, and the XML
+fn test_marks_have_words() {
+  var set = mine()
+  set.heading_ids = true
+  assert_eq(set.html("# Allô @ana").contains("id=\"allô-ana\""), true)
+  set.marks = [markdown.Mark("@", fn(_, at) => markdown.Found(at + 1, markdown.group([markdown.words("a"), markdown.raw("<hr>")])))]
+  assert_eq(set.parse("@").xml().contains("<own text=\"@\">\n      <group>\n        <text xml:space=\"preserve\">a</text>\n        <raw"), true)
+}
+
+// test-panic: a mark's `read` gave the end 0, but it started at 1 in a text of 2 bytes
+fn test_a_mark_that_goes_nowhere_says_so() {
+  let bad = markdown.Options(marks: [markdown.Mark("@", fn(_, at) => markdown.Found(at - at, markdown.words("")))])
+  let _ = bad.html("a@")
+}
+
+fn test_blocks_of_your_own() {
+  let html = "<details><summary>Menu &lt;1&gt;</summary>\n<ul>\n<li><em>Latte</em></li>\n</ul>\n</details>\n"
+  one("??? Menu <1>\n- *Latte*\n???\n", html)
+  one("un\n\n> ??? Menu <1>\n> - *Latte*\n\ndeux\n", "<p>un</p>\n<blockquote>\n{html}</blockquote>\n<p>deux</p>\n")
+  one("!! a\nb\n  c\n\nd\n", "<p>a|b\n  c\n</p>\n<p>d</p>\n")
+
+  // The end's mark alone on its line, or it's no end
+  one("???\na ???\n??? b\n???  \nc\n", "<details><summary></summary>\n<p>a ???\n??? b</p>\n</details>\n<p>c</p>\n")
+}
+
+fn test_nothing_a_visitor_writes_runs_there() {
+  let html = mine().html("??? <script>\n<script>x</script>\n???\n\n@ana<b onclick=x>\n")
+  assert_eq(html.contains("<script") or html.contains("<b "), false)
+}
+
+// ================================================================ settings used many times
+
+fn test_ready_settings() {
+  let set = markdown.Options(emoji: true)
+  let ready = markdown.with(set)
+  let text = "# Un :coffee: *deux*\n\n[a](javascript:b)"
+  for _ in 0..2 {
+    assert_eq(ready.html(text), set.html(text))
+    assert_eq(ready.inline(text), set.inline(text))
+    assert_eq(ready.trusted_html("<b>a</b> :coffee:"), "<p><b>a</b> ☕</p>\n")
+    assert_eq(ready.text(text), set.text(text))
+    assert_eq(ready.excerpt(text, 5), set.excerpt(text, 5))
+    assert_eq(ready.format(text), set.format(text))
+    assert_eq(ready.parse(text).html(), set.html(text))
+    assert_eq(ready.parse_trusted("<b>a</b>").html(), "<p><b>a</b></p>\n")
+  }
+}
+
+// A visitor's settings stay a visitor's after a trusted text, and each text
+// starts afresh.
+fn test_ready_settings_keep_nothing() {
+  let ready = markdown.with(markdown.Options(footnotes: true, heading_ids: true))
+  let first = ready.html("# Un\n\na[^1]\n\n[^1]: b\n\n[c]: /d\n")
+  assert_eq(ready.trusted_html("<b>a"), "<p><b>a</p>\n")
+  assert_eq(ready.html("<b> [^1] [c]"), "<p>&lt;b&gt; [^1] [c]</p>\n")
+  assert_eq(ready.html("# Un\n\na[^1]\n\n[^1]: b\n\n[c]: /d\n"), first)
+}
+
+// Everything a page calls without settings, also for a very long text.
+fn test_long_texts_get_the_same() {
+  let line = "Un *café* à Montréal, s'il vous plaît.\n\n"
+  let long = line.repeat(10_000_000 / line.len() + 1)
+  assert_eq(markdown.html(long) == markdown.html(line).repeat(10_000_000 / line.len() + 1), true)
+  assert_eq(markdown.inline(long).len() > long.len(), true)
+}
+
+// ================================================================ places
+
+fn at(doc: markdown.Document, n: markdown.Node) -> String {
+  let place = doc.place(n)
+  "{place.line}:{place.column}-{place.end_line}:{place.end_column}"
+}
+
+fn test_where_nodes_stand() {
+  let doc = markdown.parse("# Un\n\nLe *café* [ici](/a)\net `là`.\n\n- un\n- ![b](c.png)\n")
+  let top = doc.root().children
+  assert_eq(at(doc, doc.root()), "1:1-7:13")
+  assert_eq(at(doc, top[0]), "1:1-1:4")
+  assert_eq(at(doc, top[1]), "3:1-4:9")
+  assert_eq(at(doc, top[1].children[1]), "3:4-3:10")
+  assert_eq(at(doc, doc.links()[0]), "3:12-3:20")
+  assert_eq(at(doc, doc.nodes(markdown.Code)[0]), "4:4-4:8")
+  assert_eq(at(doc, top[2].children[1]), "7:1-7:13")
+  assert_eq(at(doc, doc.images()[0]), "7:3-7:13")
+  assert_eq(at(doc, markdown.words("a")), "0:0-0:0")
+  assert_eq(at(markdown.parse(""), markdown.parse("").root()), "1:1-1:1")
+
+  // Far down in the text, in short lines and in a long one
+  for before in ["a\n\n", "\n", "é ".repeat(700) + "\n\n"] {
+    let far = markdown.parse(before.repeat(900) + "[b](/c)")
+    let line = before.repeat(900).split("\n").len()
+    assert_eq(at(far, far.links()[0]), "{line}:1-{line}:7")
+  }
+  let long = markdown.parse("a ".repeat(1500) + "[b](/c)")
+  assert_eq(at(long, long.links()[0]), "1:3001-1:3007")
+
+  let note = markdown.Options(inline_footnotes: true).parse("a^[b  ] c")
+  assert_eq(at(note, note.nodes(markdown.FootnoteRef)[0]), "1:2-1:7")
+
+  // The front matter counts.
+  let front = markdown.Options(front_matter: true).parse("---\na: 1\n---\nUn\n")
+  assert_eq(at(front, front.root().children[0]), "4:1-4:2")
+}
+
+// ================================================================ XML
+
+let XML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE document SYSTEM \"CommonMark.dtd\">\n"
+
+// Nearly every kind of node, in testdata/tree.md
+fn test_a_tree_as_xml() -> ! {
+  assert_eq(markdown.everything().parse(fs.read("testdata/tree.md")).xml(), fs.read("testdata/tree.xml"))
+}
+
+fn test_xml_with_places() {
+  let set = markdown.Options(positions: true, underline: true)
+  assert_eq(set.parse("*é*").xml(), XML + "<document sourcepos=\"1:1-1:4\" xmlns=\"http://commonmark.org/xml/1.0\">\n  <paragraph sourcepos=\"1:1-1:4\">\n    <emph sourcepos=\"1:1-1:4\">\n      <text sourcepos=\"1:2-1:3\" xml:space=\"preserve\">é</text>\n    </emph>\n  </paragraph>\n</document>\n")
+}
+
+// Nodes that only a program makes, and a character that XML can't hold.
+fn test_xml_of_nodes_made_by_hand() {
+  let set = markdown.Options(underline: true)
+  let doc = set.parse("__a\0b__").map(fn(n) => n.kind == markdown.Text ? markdown.group([markdown.raw("<hr>"), markdown.words("a\tb")]) : n)
+  for part in ["<raw xml:space=\"preserve\">&lt;hr&gt;</raw>", ">a&#9;b</text>", "<underline>"] {
+    assert_eq("{part} {doc.xml().contains(part)}", "{part} true")
+  }
+  assert_eq(set.parse("a\0").xml().contains("a�</text>"), true)
+}
+
+fn test_a_deep_tree_stays_small() {
+  let set = markdown.Options(max_nesting: 2000)
+  assert_eq(set.parse("> ".repeat(1000) + "a").xml().len() < 200_000, true)
+}

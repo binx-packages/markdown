@@ -6,6 +6,10 @@
 
   Contents:
     - settings
+    - settings used many times
+    - inner steps
+    - ready-made settings
+    - your own syntax
     - in one line
     - the tree
     - a document
@@ -13,8 +17,10 @@
 
 import markdown_flat
 import markdown_read
+import markdown_text
 import markdown_tree
 import markdown_write
+import markdown_xml
 
 // ================================================================ settings
 
@@ -22,6 +28,14 @@ import markdown_write
 enum RawHtml {
   Escape
   Remove
+}
+
+// What happens to a line break inside a paragraph of Chinese or Japanese,
+// where words have no spaces between them.
+enum CjkBreaks {
+  Keep
+  Between          // it goes away between two such characters
+  Beside           // and beside one
 }
 
 type Options {
@@ -51,8 +65,25 @@ type Options {
   underline: Bool = false
   spoilers: Bool = false
   wikilinks: Bool = false
+  directives: Bool = false
+  fenced_quotes: Bool = false
+  inline_footnotes: Bool = false
+  subtext: Bool = false
+  latex_math: Bool = false
+  grid_tables: Bool = false
+  title_block: Bool = false
+  markdown_in_html: Bool = false
+  greentext: Bool = false
+  cjk_breaks: CjkBreaks = Keep
+  cjk_spaces: Bool = false
+  cjk_emphasis: Bool = false
   toc_marker: String = ""
   references: Map[String, String] = {}
+
+  // ---- your own syntax
+
+  marks: List[Mark] = []
+  blocks: List[Block] = []
 
   // ---- what a visitor's text may do
 
@@ -88,6 +119,7 @@ type Options {
   toc_from: Int = 1
   toc_to: Int = 6
   table_width: Int = 60
+  positions: Bool = false
 
   // ---- limits
 
@@ -100,20 +132,20 @@ type Options {
   // A visitor's text as HTML that is safe in a page.
   @trusted(html)
   fn html(self, text: String) -> String {
-    markdown_read.write(self.flat(text, self.visitor(), false))
+    written(self, markdown_read.prepare(self, visitor(self), false), text, false)
   }
 
   // One line, without the paragraph around it: a title, a button.
   @trusted(html)
   fn inline(self, text: String) -> String {
-    markdown_read.write(self.flat(text, self.visitor(), true))
+    written(self, markdown_read.prepare(self, visitor(self), true), text, true)
   }
 
   // A text of your own: its HTML stays, and its links lead anywhere.
   @html(text)
   @trusted(html)
   fn trusted_html(self, text: String) -> String {
-    markdown_read.write(self.flat(text, self.author(), false))
+    written(self, markdown_read.prepare(self, author(self), false), text, false)
   }
 
   // The words without their marks.
@@ -126,56 +158,134 @@ type Options {
     self.parse(text).excerpt(max)
   }
 
-  // The text written again, the same way everywhere.
+  // The text written again, the same way everywhere. It always says the same:
+  // the few texts that can only be written the way they are stay so.
   fn format(self, text: String) -> String {
-    self.parse(text).markdown()
+    let tidy = self.parse(text).markdown()
+    self.html(tidy) == self.html(text) ? tidy : text
   }
 
   // The text as a tree, to look through and to change.
   fn parse(self, text: String) -> Document {
-    self.document(text, self.visitor())
+    document(self, markdown_read.prepare(self, visitor(self), false), text)
   }
 
   @html(text)
   fn parse_trusted(self, text: String) -> Document {
-    self.document(text, self.author())
-  }
-
-  // ---- inner steps
-
-  private fn visitor(self) -> Int {
-    self.raw_html == Escape ? 0 : 1
-  }
-
-  private fn author(self) -> Int {
-    self.filter_tags ? 3 : 2
-  }
-
-  private fn document(self, text: String, raw: Int) -> Document {
-    let clean = markdown_read.clean(text)
-    let front = self.front_matter ? markdown_read.front_matter(clean) : markdown_read.Front()
-    let lines = clean.slice(0, front.size).split("\n").len() - 1
-    let flat = self.flat(text, raw, false)
-    Document(
-      front_matter: front.text,
-      front_matter_kind: front.kind,
-      held: Held(self, flat, markdown_tree.grow(flat, self, lines))
-    )
-  }
-
-  // The steps before the HTML.
-  private fn flat(self, text: String, raw: Int, inline: Bool) -> markdown_read.Flat {
-    let how = markdown_read.prepare(self, raw, inline)
-    var clean = markdown_read.clean(text)
-    if clean.len() > self.max_size {
-      return markdown_read.too_big(clean, how)
-    }
-    if self.front_matter and not inline {
-      clean = clean.slice(markdown_read.front_matter(clean).size, clean.len())
-    }
-    markdown_read.read(clean, self, how, inline)
+    document(self, markdown_read.prepare(self, author(self), false), text)
   }
 }
+
+// ================================================================ settings used many times
+
+/*
+  Settings with their inner numbers and words made once: for a page with a
+  hundred comments that's a hundred times 2 microseconds.
+
+    let comments = markdown.with(markdown.Options(emoji: true))
+    comments.html(text)
+*/
+type Ready {
+  options: Options
+  visitor: markdown_read.Prepared
+  line: markdown_read.Prepared
+  author: markdown_read.Prepared
+
+  @trusted(html)
+  fn html(self, text: String) -> String {
+    written(self.options, self.visitor, text, false)
+  }
+
+  @trusted(html)
+  fn inline(self, text: String) -> String {
+    written(self.options, self.line, text, true)
+  }
+
+  @html(text)
+  @trusted(html)
+  fn trusted_html(self, text: String) -> String {
+    written(self.options, self.author, text, false)
+  }
+
+  fn text(self, text: String) -> String {
+    self.parse(text).text()
+  }
+
+  fn excerpt(self, text: String, max: Int) -> String {
+    self.parse(text).excerpt(max)
+  }
+
+  fn format(self, text: String) -> String {
+    self.options.format(text)
+  }
+
+  fn parse(self, text: String) -> Document {
+    document(self.options, self.visitor, text)
+  }
+
+  @html(text)
+  fn parse_trusted(self, text: String) -> Document {
+    document(self.options, self.author, text)
+  }
+}
+
+fn with(options: Options) -> Ready {
+  Ready(
+    options: options,
+    visitor: markdown_read.prepare(options, visitor(options), false),
+    line: markdown_read.prepare(options, visitor(options), true),
+    author: markdown_read.prepare(options, author(options), false)
+  )
+}
+
+// ================================================================ inner steps
+
+private fn visitor(set: Options) -> Int {
+  set.raw_html == Escape ? 0 : 1
+}
+
+private fn author(set: Options) -> Int {
+  set.filter_tags ? 3 : 2
+}
+
+// What the program's own functions give are nodes, so a text with some goes
+// through the tree.
+@trusted(html)
+private fn written(set: Options, how: markdown_read.Prepared, text: String, inline: Bool) -> String {
+  let flat = flattened(set, how, markdown_read.clean(text), inline)
+  if set.marks.len() + set.blocks.len() == 0 {
+    return markdown_read.write(flat)
+  }
+  let root = markdown_tree.grow(flat, set)
+  markdown_read.write(markdown_tree.lower_as(root, set, how.numbers[markdown_flat.O_RAW], inline))
+}
+
+private fn document(set: Options, how: markdown_read.Prepared, text: String) -> Document {
+  let clean = markdown_read.clean(text)
+  let front = set.front_matter ? markdown_read.front_matter(clean) : markdown_read.Front()
+  let flat = flattened(set, how, clean, false)
+  let held = Held(
+    set: set,
+    flat: flat,
+    root: markdown_tree.grow(flat, set),
+    marks: markdown_text.line_marks(flat.text),
+    before: clean.slice(0, front.size).split("\n").len() - 1,
+    size: clean.len() - front.size,
+    changed: set.marks.len() + set.blocks.len() > 0
+  )
+  Document(front.text, front.kind, held)
+}
+
+// The steps before the HTML.
+private fn flattened(set: Options, how: markdown_read.Prepared, text: String, inline: Bool) -> markdown_read.Flat {
+  if text.len() > set.max_size {
+    return markdown_read.too_big(text, how)
+  }
+  let front = set.front_matter and not inline ? markdown_read.front_matter(text).size : 0
+  markdown_read.read(front > 0 ? text.slice(front, text.len()) : text, set, how, inline)
+}
+
+// ================================================================ ready-made settings
 
 // GitHub's Markdown, as its specification has it.
 fn github() -> Options {
@@ -206,20 +316,66 @@ fn everything() -> Options {
     underline: true,
     spoilers: true,
     wikilinks: true,
+    directives: true,
+    fenced_quotes: true,
+    inline_footnotes: true,
+    subtext: true,
+    latex_math: true,
+    grid_tables: true,
+    title_block: true,
+    markdown_in_html: true,
     toc_marker: "[TOC]"
   )
 }
 
+// ================================================================ your own syntax
+
+/*
+  A mark in a sentence. `read` gets the text of the whole paragraph and where
+  the mark starts in it, and says where it ends and what it becomes, or
+  `none` when it isn't one after all.
+*/
+type Mark {
+  start: String
+  read: fn(String, Int) -> Found?
+}
+
+type Found {
+  end: Int
+  node: Node
+}
+
+/*
+  A block, from a line that starts with `start` to a line that is `end`, or
+  to an empty one when `end` is "". `read` gets what follows `start` on its
+  line and the lines between the two.
+*/
+type Block {
+  start: String
+  end: String
+  read: fn(String, String) -> Node
+}
+
 // ================================================================ in one line
 
+// Less than this is far from any limit of the settings.
+let SMALL = 10_000_000
+
+// The two that a page calls the most don't even make the settings.
 @trusted(html)
 fn html(text: String) -> String {
-  Options().html(text)
+  if text.len() >= SMALL {
+    return Options().html(text)
+  }
+  markdown_read.write(markdown_read.read_usual(markdown_read.clean(text), markdown_read.usual(false), false))
 }
 
 @trusted(html)
 fn inline(text: String) -> String {
-  Options().inline(text)
+  if text.len() >= SMALL {
+    return Options().inline(text)
+  }
+  markdown_read.write(markdown_read.read_usual(markdown_read.clean(text), markdown_read.usual(true), true))
 }
 
 @html(text)
@@ -273,6 +429,9 @@ enum Kind {
   Term
   Meaning
   Footnote
+  Directive
+  HtmlBox
+  Subtext
 
   // ---- in a sentence
 
@@ -299,16 +458,17 @@ enum Kind {
 
   Raw
   Group
+  Own
 }
 
 // HTML or an address that the program vouched for. Only this file makes one.
 private type Vouched {
-  text: String = ""
+  text: String
 }
 
 type Node {
   kind: Kind
-  text: String = ""
+  text: String = ""            // or a directive's words, a number's `)`
   children: List[Node] = []
 
   url: String = ""             // Link, Image
@@ -326,8 +486,13 @@ type Node {
   classes: List[String] = []
   attributes: Map[String, String] = {}
 
-  line: Int = 0                // where a block starts, from 1
-  vouched: Vouched = Vouched()
+  columns: Int = 1             // Cell: how many it takes
+  rows: Int = 1
+  footer: Bool = false         // Row
+
+  from: Int = 0                // where it stands in the text, in bytes, for
+  to: Int = 0                  // `document.place`; 0 when no text gave it
+  vouched: Vouched? = none
 
   // Its words, without marks; an image's are the ones that stand for it.
   fn plain(self) -> String {
@@ -360,12 +525,15 @@ fn vouch(node: Node, text: String) -> Node {
 }
 
 fn is_vouched(node: Node, text: String) -> Bool {
-  node.vouched.text == text and text != ""
+  html_of(node) == text and text != ""
 }
 
 @trusted(html)
 fn html_of(node: Node) -> String {
-  node.vouched.text
+  match node.vouched {
+    some(one) -> one.text
+    none -> ""
+  }
 }
 
 // ================================================================ a document
@@ -374,7 +542,43 @@ private type Held {
   set: Options
   flat: markdown_read.Flat
   root: Node
-  changed: Bool = false
+
+  // To find a line in the text, how many were cut off before it, and how long
+  // it was before anything was added to it.
+  marks: List[Int]
+  before: Int
+  size: Int
+  changed: Bool
+
+  fn with_root(self, root: Node) -> Held {
+    var held = self
+    held.root = root
+    held.changed = true
+    held
+  }
+
+  fn place(self, node: Node) -> Place {
+    if node.to == 0 {
+      return Place()
+    }
+    let from = markdown_text.place(self.flat.text, self.marks, markdown_tree.given(self.flat.moved, self.size, node.from))
+    let to = markdown_text.place(self.flat.text, self.marks, markdown_tree.given(self.flat.moved, self.size, node.to - 1))
+    Place(
+      line: (from >> 32) + self.before,
+      column: from & 0xFFFFFFFF,
+      end_line: (to >> 32) + self.before,
+      end_column: to & 0xFFFFFFFF
+    )
+  }
+}
+
+// Where something starts, and its last byte. Lines and columns count from 1,
+// and a column is a byte: `é` takes two.
+type Place {
+  line: Int = 0
+  column: Int = 0
+  end_line: Int = 0
+  end_column: Int = 0
 }
 
 type Document {
@@ -399,11 +603,26 @@ type Document {
 
   fn markdown(self) -> String {
     let front = self.front_matter_kind == "toml" ? "+++" : "---"
-    let body = markdown_write.document(self.held.root, self.held.set)
+    let body = markdown_write.document(
+      self.held.root,
+      self.held.set,
+      self.held.flat.text
+    )
     self.front_matter_kind == "" ? body : "{front}\n{self.front_matter}{front}\n\n{body}"
   }
 
+  // The tree as XML, for a program in another language.
+  fn xml(self) -> String {
+    markdown_xml.document(self.held.root, self.held.set.positions, fn(n) => self.place(n))
+  }
+
   // ---- looking
+
+  // Where a node of this text stands in it. A node that the program made has
+  // no place: everything is 0.
+  fn place(self, node: Node) -> Place {
+    self.held.place(node)
+  }
 
   fn root(self) -> Node {
     self.held.root
@@ -461,7 +680,7 @@ type Document {
   }
 
   fn with_root(self, root: Node) -> Document {
-    Document(self.front_matter, self.front_matter_kind, Held(self.held.set, self.held.flat, root, true))
+    Document(self.front_matter, self.front_matter_kind, self.held.with_root(root))
   }
 
   private fn flat(self) -> markdown_read.Flat {

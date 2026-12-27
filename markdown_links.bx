@@ -21,7 +21,7 @@ import markdown_flat.{
   NOTE,
   O_SEED,
   PARA,
-  REF,
+  LABEL,
   START,
   WIDTH,
 }
@@ -196,6 +196,7 @@ fn definitions_end(s: String, from: Int, end: Int, quotes: Int) -> Int {
 // ================================================================ labels: what counts as the same one
 
 // The character at `i`, and `width` bytes of it.
+@noinline
 fn char_at(s: String, i: Int) -> Int {
   let b = s.byte(i)
   if b < 128 {
@@ -214,6 +215,7 @@ fn char_width(b: Int) -> Int {
 }
 
 // Five hex digits of a table, as a number.
+@noinline
 fn hex5(t: String, at: Int) -> Int {
   var n = 0
   for k in at..at + 5 {
@@ -225,6 +227,7 @@ fn hex5(t: String, at: Int) -> Int {
 
 // The record of `size` bytes whose first number is the last one not above
 // `c`: where it starts, or -1. The records are in order.
+@noinline
 fn record(t: String, size: Int, c: Int) -> Int {
   var low = 0
   var high = t.len() / size
@@ -243,6 +246,7 @@ fn record(t: String, size: Int, c: Int) -> Int {
 let FOLDED = 32
 
 // A capital's small letter: `at` is its record.
+@noinline
 fn small(fold: String, at: Int, c: Int) -> Int {
   let step = fold.byte(at + 12) - 48
   let first = hex5(fold, at)
@@ -308,7 +312,7 @@ fn label_number(s: String, from: Int, to: Int, seed: Int, fold: String) -> Int {
 
     changes   a block that starts with definitions, and where the rest of
               its text starts (2 each)
-    links     REF numbers each: address, title, and no attributes
+    links     LABEL numbers each: address, title, and no attributes
     slots     a label's number, and 1 + its link, or minus the block of its
               footnote (2 each); 0 for a free one
 
@@ -351,7 +355,7 @@ fn definitions(s: String, b: List[Int], o: List[Int], more: List[Int], fold: Str
         links.push(close > 0 ? close - 1 : 0)
         links.push(0)
         links.push(0)
-        labels.push(links.len() / REF)
+        labels.push(links.len() / LABEL)
         i = skip(s, next, end)
       }
       if i > b[c + START] {
@@ -371,7 +375,7 @@ fn definitions(s: String, b: List[Int], o: List[Int], more: List[Int], fold: Str
     links.push(0)
     links.push(0)
     links.push(0)
-    labels.push(links.len() / REF)
+    labels.push(links.len() / LABEL)
     m += 4
   }
 
