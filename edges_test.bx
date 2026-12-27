@@ -1,0 +1,181 @@
+/*
+  edges_test.bx: the corners that the specifications' examples don't reach.
+*/
+
+import markdown
+import markdown_blocks
+import markdown_write
+
+fn html(text: String) -> String {
+  markdown.html(text)
+}
+
+// ================================================================ blocks
+
+fn test_a_line_without_its_end() {
+  assert_eq(markdown_blocks.line_end("Montréal", 0, 9), 9)
+  assert_eq(markdown_blocks.line_end("a\nb", 0, 3), 1)
+}
+
+fn test_tags_that_are_not_blocks() {
+  let set = markdown.Options()
+  for text in ["<", "<a-b", "<a b= ", "<a b", "<x-y z=>", "</ a>"] {
+    assert_eq(set.trusted_html(mine(text)).starts_with("<p>&lt;"), true)
+  }
+}
+
+@trusted(html)
+fn mine(text: String) -> String {
+  text
+}
+
+fn test_footnote_labels() {
+  let set = markdown.Options(footnotes: true)
+  assert_eq(set.html("[^a b]: c"), "")
+  assert_eq(set.html("[^a[b]: c"), "<p>[^a[b]: c</p>\n")
+  assert_eq(set.html("[^]: c"), "")
+  assert_eq(set.html("[^a](b)\n\n[^a]: c\n"), "<p><a href=\"b\">^a</a></p>\n")
+}
+
+// A list of terms that an empty line, or another block, ends.
+fn test_terms_in_a_list_end_with_it() {
+  let set = markdown.Options(definitions: true)
+  assert_eq(set.html("> - a\n>   : b\n\nc\n"), "<blockquote>\n<ul>\n<li>\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</li>\n</ul>\n</blockquote>\n<p>c</p>\n")
+  assert_eq(set.html("> a\n> : b\n\n: c\n"), "<blockquote>\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</blockquote>\n<p>: c</p>\n")
+  assert_eq(set.html("> a\n> : b\n# c\n"), "<blockquote>\n<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n</blockquote>\n<h1>c</h1>\n")
+  assert_eq(set.html("a\n: b\n# c\n"), "<dl>\n<dt>a</dt>\n<dd>b</dd>\n</dl>\n<h1>c</h1>\n")
+}
+
+fn test_code_after_half_a_tab() {
+  assert_eq(html(">\t\ta"), "<blockquote>\n<pre><code>  a\n</code></pre>\n</blockquote>\n")
+  assert_eq(markdown.text(">\t\ta"), "  a\n")
+}
+
+// The empty line after a definition ended the list; it isn't inside it.
+fn test_a_list_whose_last_paragraph_is_a_definition() {
+  assert_eq(html("- a\n- [b]: /c\n\n[b]\n"), "<ul>\n<li>a</li>\n<li></li>\n</ul>\n<p><a href=\"/c\">b</a></p>\n")
+  assert_eq(html("- a\n- b\n\n  [b]: /c\n\n[b]\n").contains("<p><a href=\"/c\">b</a></p>"), true)
+}
+
+fn test_definitions_over_lines() {
+  assert_eq(html("> [a]:\n> /b\n> 'c'\n\n[a]\n"), "<blockquote>\n</blockquote>\n<p><a href=\"/b\" title=\"c\">a</a></p>\n")
+  assert_eq(html("[a]: /b\n[c] d\n\n[a]\n"), "<p>[c] d</p>\n<p><a href=\"/b\">a</a></p>\n")
+  assert_eq(html("[a]: /b\n[c] d\n===\n"), "<h1>[c] d</h1>\n")
+  assert_eq(html("> [a]:\n> /b\n> ===\n\n[a]\n"), "<blockquote>\n<p>===</p>\n</blockquote>\n<p><a href=\"/b\">a</a></p>\n")
+}
+
+// ================================================================ in a sentence
+
+fn test_characters_by_name() {
+  assert_eq(html("a&NewLine;b &NewLinE; &Tab;"), "<p>a\nb &amp;NewLinE; \t</p>\n")
+  assert_eq(html("[a](/&quot;&lt;&gt;&amp;&#39;é)"), "<p><a href=\"/%22%3C%3E&amp;&#x27;%C3%A9\">a</a></p>\n")
+  assert_eq(html("&quot;&lt;&gt;&amp;"), "<p>&quot;&lt;&gt;&amp;</p>\n")
+}
+
+fn test_addresses_that_are_not() {
+  for text in ["<https://a", "<https://a b>", "<a@-b.c>", "<a@b-.c>", "<a@b..c>", "<a@b_c>", "<a@b", "<a@b.c", "<@b.c>"] {
+    assert_eq(markdown.commonmark().html(text).contains("<a "), false)
+  }
+  assert_eq(markdown.commonmark().html("<a@b-c.d>"), "<p><a href=\"mailto:a@b-c.d\">a@b-c.d</a></p>\n")
+  assert_eq(html("xwww.a.b (www.a.b)"), "<p>xwww.a.b (<a href=\"http://www.a.b\">www.a.b</a>)</p>\n")
+}
+
+fn test_formulas_that_do_not_end() {
+  let set = markdown.Options(math: true)
+  assert_eq(set.html("$$a b$5 $c"), "<p>$$a b$5 $c</p>\n")
+}
+
+fn test_braces_that_are_text() {
+  let set = markdown.Options(attributes: true)
+  for text in ["[a](b)\{.c", "[a](b)\{.c \{", "[a](b)\{}", "[a](b)\{ .c}"] {
+    assert_eq(set.html(text).starts_with("<p><a href=\"b\">a</a>\{"), true)
+  }
+}
+
+fn test_wikilinks_that_are_not() {
+  let set = markdown.Options(wikilinks: true)
+  for text in ["[[a", "[[]]", "[[a]b]", "[[a[b]]", "[[a\nb]]"] {
+    assert_eq(set.html(text).contains("<a "), false)
+  }
+}
+
+// An image's words are all there is of what's inside its brackets.
+fn test_what_an_image_says() {
+  let set = markdown.Options(math: true, emoji: true, footnotes: true)
+  assert_eq(
+    set.html("![a `b<` *c*\nd <https://e.f> $g$ <b> [h](i) ![j](k) :coffee: &amp;](l.png)"),
+    "<p><img src=\"l.png\" alt=\"a b&lt; c d https://e.f g &lt;b&gt; h j ☕ &amp;\" /></p>\n"
+  )
+  assert_eq(set.html("![a  \nb](c)"), "<p><img src=\"c\" alt=\"a b\" /></p>\n")
+}
+
+fn test_every_filtered_tag() {
+  let set = markdown.Options(filter_tags: true)
+  for tag in ["title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script", "plaintext"] {
+    assert_eq(set.trusted_html(mine("a <{tag}> b")), "<p>a &lt;{tag}> b</p>\n")
+  }
+  assert_eq(set.trusted_html(mine("a <b> c")), "<p>a <b> c</p>\n")
+}
+
+// ================================================================ writing
+
+fn page(nodes: List[markdown.Node]) -> String {
+  markdown.parse("").with_root(markdown.Node(kind: markdown.Page, children: nodes)).markdown()
+}
+
+fn with(kind: markdown.Kind, nodes: List[markdown.Node]) -> markdown.Node {
+  markdown.Node(kind: kind, children: nodes)
+}
+
+fn test_nodes_out_of_their_place() {
+  let a = markdown.words("a")
+  let b = markdown.words("b")
+  assert_eq(page([with(markdown.Item, [a])]), "- a\n")
+  assert_eq(page([with(markdown.Term, [a])]), "a\n")
+  assert_eq(page([markdown.group([a]), with(markdown.Page, [b])]), "a\n\nb\n")
+  assert_eq(page([a, with(markdown.Paragraph, [b])]), "a\n\nb\n")
+  assert_eq(page([with(markdown.Paragraph, [with(markdown.Quote, [a]), b])]), "ab\n")
+  assert_eq(page([with(markdown.Paragraph, [a, markdown.Node(kind: markdown.Code)])]), "a\n")
+  assert_eq(page([with(markdown.Paragraph, [])]), "")
+}
+
+fn test_a_document_of_one_node() {
+  let doc = markdown.parse("a")
+  assert_eq(doc.with_root(markdown.words("b")).html(), "<p>b</p>\n")
+
+  let long = markdown.raw("<hr>".repeat(5000))
+  assert_eq(doc.with_root(long).html(), "<hr>".repeat(5000) + "\n")
+
+  // After text that grew, there's no room left for it until it's made.
+  let grown = doc.with_root(markdown.Node(kind: markdown.Page, children: [markdown.words("\"".repeat(9000)), long]))
+  assert_eq(grown.html(), "<p>" + "&quot;".repeat(9000) + "</p>\n" + "<hr>".repeat(5000) + "\n")
+}
+
+fn test_inline_nodes_alone_get_a_paragraph() {
+  let a = markdown.words("a")
+  let set = markdown.Options()
+  for kind in [markdown.Bold, markdown.Italic, markdown.Strike, markdown.Superscript, markdown.Subscript, markdown.Highlight, markdown.Inserted, markdown.Underlined, markdown.Spoiler, markdown.Link, markdown.Image] {
+    let doc = set.parse("").with_root(markdown.Node(kind: markdown.Page, children: [with(kind, [a])]))
+    assert_eq(doc.html().starts_with("<p><"), true)
+  }
+  for kind in [markdown.Code, markdown.Math, markdown.MathBlock] {
+    let doc = set.parse("").with_root(markdown.Node(kind: markdown.Page, children: [markdown.Node(kind: kind, text: "a")]))
+    assert_eq(doc.html().contains("a"), true)
+  }
+  let breaks = set.parse("").with_root(markdown.Node(kind: markdown.Page, children: [a, markdown.Node(kind: markdown.SoftBreak), a, markdown.Node(kind: markdown.HardBreak), a]))
+  assert_eq(breaks.html(), "<p>a\na<br />\na</p>\n")
+}
+
+// Many marks side by side: the first way of writing them that reads right.
+fn test_marks_side_by_side() {
+  for text in ["***a** b*", "***a* b**", "*a **b***", "**a *b***", "_a_*b*", "**a**__b__", "*a*b*c*", "***a***b", "*(**a**)*", "*a*_b_*c*", "*__a__*_b_"] {
+    let tidy = markdown.format(text)
+    assert_eq("{text}: {html(tidy)}", "{text}: {html(text)}")
+  }
+}
+
+fn test_words_at_the_end() {
+  assert_eq(markdown_write.same("ww", 0, "www"), false)
+  assert_eq(markdown_write.same("a WWW.", 2, "www"), true)
+  assert_eq(markdown_write.safe_start("", true, markdown.Options()), "")
+}

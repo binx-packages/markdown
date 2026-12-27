@@ -1,0 +1,134 @@
+/*
+  write_test.bx: Markdown written from a tree. suite_test.bx checks that it
+  says the same as the text it came from; here is how it looks.
+*/
+
+import markdown
+
+let WHOLE = """
+  Le menu
+  =======
+
+  * Latte
+  * Moka
+      1) un
+      2) deux
+
+  + [X] fait
+
+  ***
+
+  | Boisson | Prix |
+  |---|--:|
+  | Latte | 5 |
+  | Moka \\| lait |
+
+      code
+
+  ~~~php
+  ```
+  ~~~
+
+  > un
+  deux  
+  trois\\
+  quatre
+  """
+
+let TIDY = """
+  # Le menu
+
+  - Latte
+  - Moka
+    1. un
+    2. deux
+
+  * [x] fait
+
+  ---
+
+  | Boisson      | Prix |
+  | ------------ | ---: |
+  | Latte        | 5    |
+  | Moka \\| lait |
+
+  ```
+  code
+  ```
+
+  ````php
+  ```
+  ````
+
+  > un
+  > deux\\
+  > trois\\
+  > quatre
+  """
+
+fn test_a_whole_file() {
+  assert_eq(markdown.format(WHOLE), TIDY + "\n")
+}
+
+fn test_everything_that_a_setting_adds() {
+  let set = markdown.everything()
+  let text = "[TOC]\n\n# Prix \{#prix .grand}\n\nA[^a] ~b~ ^c^ ==d== ++e++ __f__ ||g|| $h$ :coffee: [i](/j)\{.k}\n\n> [!TIP] Truc\n> l\n\n$$\nm\n$$\n\nLatte\n: Bon\n: Chaud\n\n[^a]: n\n\n    o\n"
+  let tidy = set.format(text)
+  assert_eq(set.html(tidy), set.html(text))
+  for part in [
+    "[TOC]\n\n#",
+    "# Prix \{#prix .grand}", "A[^a] ~b~ ^c^ ==d== ++e++ __f__ ||g|| $h$ ☕ [i](/j)\{.k}", "> [!TIP] Truc\n> l", "$$\nm\n$$", "Latte\n: Bon\n: Chaud", "[^a]: n\n\n    o"] {
+    assert_eq("{part}: {tidy.contains(part)}", "{part}: true")
+  }
+}
+
+fn test_marks_in_words_are_escaped() {
+  let words = markdown.escape("*a* _b_ [c](d) <e> `f` # g\n1. h ~i~ &amp; \\")
+  assert_eq(markdown.html(words).contains("<em>"), false)
+  assert_eq(markdown.text(words), "*a* _b_ [c](d) <e> `f` # g 1. h ~i~ &amp; \\")
+  assert_eq(markdown.text(markdown.escape("snake_case et 2 * 3")), "snake_case et 2 * 3")
+
+  // A visitor's name in a text of yours stays a name.
+  assert_eq(markdown.html("Bonjour **{markdown.escape("*Ana* [x](y)")}**"), "<p>Bonjour <strong>*Ana* [x](y)</strong></p>\n")
+}
+
+// A table wider than the setting isn't padded: one long cell would fill every
+// line.
+fn test_wide_tables() {
+  let text = "| a | b |\n| :-: | --- |\n| 1234567890 | c |\n"
+  assert_eq(markdown.format(text), "| a          | b   |\n| :--------: | --- |\n| 1234567890 | c   |\n")
+  assert_eq(markdown.Options(table_width: 5).format(text), "| a   | b   |\n| :-: | --- |\n| 1234567890 | c   |\n")
+}
+
+// What's written, read again, for nodes made by hand.
+fn again(nodes: List[markdown.Node]) -> String {
+  let set = markdown.Options(superscript: true, footnotes: true)
+  let doc = set.parse("").with_root(markdown.Node(kind: markdown.Page, children: nodes))
+  let text = doc.markdown()
+  let html = set.html(text)
+  html == doc.html() ? text : "{text}\ngives\n{html}\nand not\n{doc.html()}"
+}
+
+fn text(kind: markdown.Kind, words: String) -> markdown.Node {
+  markdown.Node(kind: kind, children: [markdown.words(words)])
+}
+
+fn test_nodes_made_by_hand() {
+  assert_eq(again([markdown.Node(kind: markdown.Paragraph, children: [markdown.Node(kind: markdown.Code, text: "a`b")])]), "``a`b``\n")
+  assert_eq(again([markdown.Node(kind: markdown.Paragraph, children: [markdown.Node(kind: markdown.Code, text: "`a`")])]), "`` `a` ``\n")
+  assert_eq(again([markdown.words("# a")]), "\\# a\n")
+  assert_eq(again([markdown.words("1. a")]), "1\\. a\n")
+  assert_eq(again([markdown.words("- a")]), "\\- a\n")
+  assert_eq(again([markdown.Node(kind: markdown.Paragraph, children: [markdown.Node(kind: markdown.Link, url: "/a b)", title: "c \"d\"", children: [markdown.words("e]")])])]), "[e\\]](</a b)> \"c \\\"d\\\"\")\n")
+  assert_eq(again([text(markdown.Quote, "a"), text(markdown.Quote, "b")]).contains("> b"), true)
+  assert_eq(again([markdown.Node(kind: markdown.BulletList, children: [text(markdown.Item, "a")]), markdown.Node(kind: markdown.BulletList, children: [text(markdown.Item, "b")])]), "- a\n\n* b\n")
+  assert_eq(again([markdown.Node(kind: markdown.NumberedList, start: 9, children: [text(markdown.Item, "a"), text(markdown.Item, "b")])]), "9. a\n10. b\n")
+}
+
+fn test_nodes_of_the_program() {
+  let doc = markdown.Options().parse("a").with_root(markdown.Node(kind: markdown.Page, children: [
+    markdown.raw("<hr>"),
+    markdown.Node(kind: markdown.Paragraph, children: [markdown.raw("<b>"), markdown.words("c")]),
+  ]))
+  assert_eq(doc.markdown(), "<hr>\n\n<b>c\n")
+}

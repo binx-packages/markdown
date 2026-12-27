@@ -1,0 +1,229 @@
+/*
+  words_test.bx: the numbers that stand for texts name the right texts.
+*/
+
+import markdown
+import markdown_flat
+import markdown_html
+import markdown_read
+import markdown_words
+
+fn word(n: Int) -> String {
+  let first = markdown_read.first_numbers(markdown_words.LENGTHS)
+  let at = markdown_flat.O_WORDS + n
+  markdown_words.TAGS.slice(first[at], first[at + 1])
+}
+
+fn test_the_tags_are_where_their_names_say() {
+  let first = markdown_read.first_numbers(markdown_words.LENGTHS)
+  assert_eq(first.len(), markdown_flat.O_WORDS + markdown_words.WORDS + 1)
+  assert_eq(first[markdown_flat.O_WORDS + markdown_words.W_BREAK], markdown_words.TAGS.len())
+  for k in 0..markdown_flat.O_WORDS {
+    assert_eq(first[k], 0)
+  }
+  assert_eq(word(markdown_words.W_NONE), "")
+  assert_eq(word(markdown_words.W_P), "<p>")
+  assert_eq(word(markdown_words.W_QUOTE_END), "</blockquote>\n")
+  assert_eq(word(markdown_words.W_BOX), "<input disabled=\"\" type=\"checkbox\"> ")
+  assert_eq(word(markdown_words.W_PRE_END), "</code></pre>\n")
+  assert_eq(word(markdown_words.W_TABLE_END), "</table>\n")
+  assert_eq(word(markdown_words.W_CENTER), " align=\"center\"")
+  assert_eq(word(markdown_words.W_DD_END), "</dd>\n")
+  assert_eq(word(markdown_words.W_MAILTO), "mailto:")
+  assert_eq(word(markdown_words.W_SPOIL_END), "</span>")
+  assert_eq(word(markdown_words.W_BACK_SUP), "<sup class=\"footnote-ref\">")
+  assert_eq(word(markdown_words.W_APOS), "&#x27;")
+  assert_eq(word(markdown_words.W_SPACES), "    ")
+}
+
+fn test_names_as_numbers() {
+  assert_eq(markdown_html.name_number("data", 0, 4), markdown_html.DATA)
+  assert_eq(markdown_html.name_number("ARIA", 0, 4), markdown_html.ARIA)
+}
+
+fn test_a_character_as_bytes() {
+  var out: List[String] = []
+  for c in [65, 233, 0x20AC, 0x1F600] {
+    var q = markdown_html.utf8(c)
+    var bytes: List[Byte] = []
+    while q > 0 {
+      bytes.push(q & 255)
+      q = q >> 8
+    }
+    out.push(bytes.to_bytes().to_string() ?? "?")
+  }
+  assert_eq(out, ["A", "é", "€", "😀"])
+}
+
+fn test_the_words_are_numbered_in_order() {
+  let all = [
+    markdown_words.W_NONE, markdown_words.W_P, markdown_words.W_P_END, markdown_words.W_QUOTE,
+    markdown_words.W_QUOTE_END, markdown_words.W_UL, markdown_words.W_UL_END, markdown_words.W_OL,
+    markdown_words.W_OL_START, markdown_words.W_OL_END, markdown_words.W_LI,
+    markdown_words.W_LI_END, markdown_words.W_BOX, markdown_words.W_BOX_ON, markdown_words.W_H,
+    markdown_words.W_H_END, markdown_words.W_CLOSE, markdown_words.W_CLOSE_LINE,
+    markdown_words.W_PRE, markdown_words.W_PRE_LANG, markdown_words.W_PRE_END,
+    markdown_words.W_MATH, markdown_words.W_MATH_END, markdown_words.W_TABLE,
+    markdown_words.W_THEAD_END, markdown_words.W_TBODY, markdown_words.W_TBODY_END,
+    markdown_words.W_TABLE_END, markdown_words.W_TR, markdown_words.W_TR_END, markdown_words.W_TH,
+    markdown_words.W_TH_END, markdown_words.W_TD, markdown_words.W_TD_END, markdown_words.W_LEFT,
+    markdown_words.W_CENTER, markdown_words.W_RIGHT, markdown_words.W_DL, markdown_words.W_DL_END,
+    markdown_words.W_DT, markdown_words.W_DT_END, markdown_words.W_DD, markdown_words.W_DD_END,
+    markdown_words.W_CODE, markdown_words.W_CODE_END, markdown_words.W_A, markdown_words.W_HREF,
+    markdown_words.W_A_END, markdown_words.W_QUOTED, markdown_words.W_TITLE, markdown_words.W_IMG,
+    markdown_words.W_ALT, markdown_words.W_MAILTO, markdown_words.W_HTTP,
+    markdown_words.W_SPAN_MATH, markdown_words.W_SPAN_WIDE, markdown_words.W_SPAN_END,
+    markdown_words.W_EM, markdown_words.W_EM_END, markdown_words.W_STRONG,
+    markdown_words.W_STRONG_END, markdown_words.W_DEL, markdown_words.W_DEL_END,
+    markdown_words.W_SUB, markdown_words.W_SUB_END, markdown_words.W_SUP, markdown_words.W_SUP_END,
+    markdown_words.W_MARK, markdown_words.W_MARK_END, markdown_words.W_INS,
+    markdown_words.W_INS_END, markdown_words.W_UNDER, markdown_words.W_UNDER_END,
+    markdown_words.W_SPOIL, markdown_words.W_SPOIL_END, markdown_words.W_REF,
+    markdown_words.W_REF_ID, markdown_words.W_REF_NUMBER, markdown_words.W_REF_END,
+    markdown_words.W_FN, markdown_words.W_FNREF, markdown_words.W_NOTES,
+    markdown_words.W_NOTES_END, markdown_words.W_NOTE, markdown_words.W_BACK,
+    markdown_words.W_BACK_CLASS, markdown_words.W_BACK_LABEL, markdown_words.W_BACK_END,
+    markdown_words.W_BACK_SUP, markdown_words.W_ALERT, markdown_words.W_ALERT_TITLE,
+    markdown_words.W_CLASS, markdown_words.W_ID, markdown_words.W_AMP, markdown_words.W_LT,
+    markdown_words.W_GT, markdown_words.W_QUOT, markdown_words.W_APOS, markdown_words.W_SPACES,
+    markdown_words.W_BREAK, markdown_words.W_RULE, markdown_words.W_SOFT, markdown_words.W_SLASH,
+    markdown_words.W_LANGUAGE, markdown_words.W_PREFIX, markdown_words.W_LINK_MORE,
+    markdown_words.W_AWAY_MORE, markdown_words.W_ANCHOR, markdown_words.W_ANCHOR_END,
+    markdown_words.W_ARROW, markdown_words.W_BACK_WORDS, markdown_words.W_QUOTE_1,
+    markdown_words.W_QUOTE_2, markdown_words.W_QUOTE_3, markdown_words.W_QUOTE_4,
+    markdown_words.W_NAME_1, markdown_words.W_NAME_2, markdown_words.W_NAME_3,
+    markdown_words.W_NAME_4, markdown_words.W_NAME_5, markdown_words.W_ALERT_1,
+    markdown_words.W_ALERT_2, markdown_words.W_ALERT_3, markdown_words.W_ALERT_4,
+    markdown_words.W_ALERT_5,
+  ]
+  for k in 0..all.len() {
+    assert_eq(all[k], k)
+  }
+  assert_eq(all.len(), markdown_words.WORDS)
+}
+
+// ================================================================ the settings as numbers
+
+// The numbers that aren't CommonMark's.
+fn one(set: markdown.Options) -> List[Int] {
+  let plain = markdown_read.numbers(markdown.commonmark(), 0, false)
+  let other = markdown_read.numbers(set, 0, false)
+  var changed: List[Int] = []
+  for k in markdown_flat.O_TABLES..markdown_flat.O_SCHEMES {
+    if plain[k] != other[k] and k != markdown_flat.O_SEED {
+      changed.push(k)
+    }
+  }
+  if other[markdown_flat.O_ANCHORS] == 1 {
+    changed.push(markdown_flat.O_ANCHORS)
+  }
+  changed
+}
+
+// Turning one setting on changes its own number, and no other one after the
+// table of bytes.
+fn test_each_setting_has_its_number() {
+  let off = markdown.commonmark()
+  var set = off
+  set.tables = true
+  assert_eq(one(set), [markdown_flat.O_TABLES])
+  set.tables = false
+  set.strikethrough = true
+  assert_eq(one(set), [markdown_flat.O_STRIKE])
+  set.strikethrough = false
+  set.tasks = true
+  assert_eq(one(set), [markdown_flat.O_TASKS])
+  set.tasks = false
+  set.autolinks = true
+  assert_eq(one(set), [markdown_flat.O_AUTOLINKS])
+  set.autolinks = false
+  set.footnotes = true
+  assert_eq(one(set), [markdown_flat.O_NOTES])
+  set.footnotes = false
+  set.definitions = true
+  assert_eq(one(set), [markdown_flat.O_DEFINITIONS])
+  set.definitions = false
+  set.alerts = true
+  assert_eq(one(set), [markdown_flat.O_ALERTS])
+  set.alerts = false
+  set.smart = true
+  assert_eq(one(set), [markdown_flat.O_SMART])
+  set.smart = false
+  set.attributes = true
+  assert_eq(one(set), [markdown_flat.O_ATTRIBUTES])
+  set.attributes = false
+  set.math = true
+  assert_eq(one(set), [markdown_flat.O_MATH])
+  set.math = false
+  set.emoji = true
+  assert_eq(one(set), [markdown_flat.O_EMOJI])
+  set.emoji = false
+  set.superscript = true
+  assert_eq(one(set), [markdown_flat.O_SUP])
+  set.superscript = false
+  set.subscript = true
+  assert_eq(one(set), [markdown_flat.O_SUB])
+  set.subscript = false
+  set.highlight = true
+  assert_eq(one(set), [markdown_flat.O_MARK])
+  set.highlight = false
+  set.insert = true
+  assert_eq(one(set), [markdown_flat.O_INS])
+  set.insert = false
+  set.underline = true
+  assert_eq(one(set), [markdown_flat.O_UNDER])
+  set.underline = false
+  set.spoilers = true
+  assert_eq(one(set), [markdown_flat.O_SPOIL])
+  set.spoilers = false
+  set.wikilinks = true
+  assert_eq(one(set), [markdown_flat.O_WIKI])
+  set.wikilinks = false
+  set.hard_breaks = true
+  assert_eq(one(set), [markdown_flat.O_HARD])
+  set.hard_breaks = false
+  set.anchors = true
+  assert_eq(one(set), [markdown_flat.O_ANCHORS])
+  set.anchors = false
+  set.xhtml = false
+  assert_eq(one(set), [markdown_flat.O_XHTML])
+  set.xhtml = true
+  set.max_nesting = 7
+  assert_eq(one(set), [markdown_flat.O_DEPTH])
+  set.max_nesting = off.max_nesting
+  set.max_cells = 7
+  assert_eq(one(set), [markdown_flat.O_CELLS])
+  set.max_cells = off.max_cells
+  set.max_growth = 7
+  assert_eq(one(set), [markdown_flat.O_GROWTH])
+  set.max_growth = off.max_growth
+  set.max_parentheses = 7
+  assert_eq(one(set), [markdown_flat.O_PARENS])
+  set.max_parentheses = off.max_parentheses
+}
+
+// An end comes right after its start: the tree counts on it.
+fn test_ends_follow_their_starts() {
+  let starts = [
+    markdown_flat.LINK, markdown_flat.IMAGE, markdown_flat.EM, markdown_flat.STRONG, markdown_flat.DEL,
+    markdown_flat.SUB, markdown_flat.SUP, markdown_flat.MARK, markdown_flat.INS, markdown_flat.UNDER,
+    markdown_flat.SPOIL,
+  ]
+  let ends = [
+    markdown_flat.LINK_END, markdown_flat.IMAGE_END, markdown_flat.EM_END, markdown_flat.STRONG_END,
+    markdown_flat.DEL_END, markdown_flat.SUB_END, markdown_flat.SUP_END, markdown_flat.MARK_END,
+    markdown_flat.INS_END, markdown_flat.UNDER_END, markdown_flat.SPOIL_END,
+  ]
+  for k in 0..starts.len() {
+    assert_eq(ends[k], starts[k] + 1)
+  }
+}
+
+// The parts at the end of the list of blocks.
+fn test_the_foot_of_the_blocks() {
+  let b = markdown_read.one_block("a", markdown_flat.PARA)
+  assert_eq(markdown_flat.FOOT, markdown_flat.AT_LINES)
+  for at in [markdown_flat.AT_LINES, markdown_flat.AT_BLANKS, markdown_flat.AT_END] {
+    assert_eq(b[b.len() - at], markdown_flat.WIDTH)
+  }
+}

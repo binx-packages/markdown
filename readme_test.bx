@@ -1,0 +1,95 @@
+/*
+  readme_test.bx: the README's examples, with what it says they give.
+*/
+
+import fs
+import http
+import markdown
+
+// What stands between two marks of the README.
+fn between(from: String, to: String) -> String! {
+  let text = fs.read("README.md")
+  let start = (text.find(from) ?? -1) + from.len()
+  let rest = text.slice(start, text.len())
+  rest.slice(0, rest.find(to) ?? 0)
+}
+
+fn test_the_first_example() -> ! {
+  let comment = "Le **meilleur** latte de [Montréal](https://montreal.ca) <script>alert(1)</script>"
+  assert_eq(http.html(markdown.html(comment)).body, between("```html\n", "```"))
+}
+
+fn test_the_settings_add() -> ! {
+  let text = between("```markdown\n", "```")
+  assert_eq(markdown.everything().html(text), between("and gives:\n\n```html\n", "```"))
+}
+
+fn test_the_short_examples() {
+  assert_eq(markdown.inline("Ouvert **aujourd'hui**"), "Ouvert <strong>aujourd'hui</strong>")
+  let name = "*Ana*"
+  assert_eq(markdown.html("Bonjour **{markdown.escape(name)}** !"), "<p>Bonjour <strong>*Ana*</strong> !</p>\n")
+  assert_eq(markdown.trusted_html("Appuyez sur <kbd>Entrée</kbd>"), "<p>Appuyez sur <kbd>Entrée</kbd></p>\n")
+  assert_eq(markdown.Options(references: {"menu": "/menu"}).html("[menu]"), "<p><a href=\"/menu\">menu</a></p>\n")
+}
+
+fn test_words_and_an_excerpt() {
+  let text = "# Le café\n\nOuvert **sept** jours, de [7 h](/heures) à 18 h."
+  assert_eq(markdown.text(text), "Le café\nOuvert sept jours, de 7 h à 18 h.")
+  assert_eq(markdown.excerpt(text, 20), "Ouvert sept jours,...")
+}
+
+fn test_the_tree() {
+  let doc = markdown.parse("![Un latte](latte.jpg) et [le menu](/menu)")
+  for image in doc.images() {
+    assert_eq("{image.url}: {image.plain()}", "latte.jpg: Un latte")
+  }
+  assert_eq(doc.images().len(), 1)
+}
+
+fn lower(node: markdown.Node) -> markdown.Node {
+  var n = node
+  n.level = node.level + 1
+  n
+}
+
+fn colored(code: markdown.Node) -> markdown.Node {
+  markdown.raw("<pre class=\"code\">" + http.escape(code.text) + "</pre>")
+}
+
+fn test_changes() {
+  let doc = markdown.parse("[Le menu](/menu) ![](latte.jpg)\n\n---\n\nÀ *bientôt*")
+    .with_links(fn(url) => "https://example.com" + url)
+    .filter(fn(node) => node.kind != markdown.Divider)
+  assert_eq(doc.html(), "<p><a href=\"https://example.com/menu\">Le menu</a> <img src=\"latte.jpg\" alt=\"\" /></p>\n<p>À <em>bientôt</em></p>\n")
+  assert_eq(markdown.parse("# Prix").render(markdown.Heading, lower).html(), "<h2>Prix</h2>\n")
+  assert_eq(markdown.parse("```\na<b\n```").render(markdown.CodeBlock, colored).html(), "<pre class=\"code\">a&lt;b\n</pre>\n")
+}
+
+fn test_ids_and_front_matter() {
+  let set = markdown.Options(heading_ids: true, attributes: true, front_matter: true)
+  let doc = set.parse("---\ntitle: Menu\n---\n# Prix\n\n# Prix\n\n# Prix \{#tarifs}\n")
+  var ids: List[String] = []
+  for title in doc.headings() {
+    ids.push(title.id)
+  }
+  assert_eq(ids, ["prix", "prix-1", "tarifs"])
+  assert_eq(doc.front_matter, "title: Menu\n")
+  assert_eq(markdown.format("[menu]\n\n[menu]: /menu"), "[menu](/menu)\n")
+}
+
+// Every setting has a line in the README, with its name.
+fn test_every_setting_is_there() -> ! {
+  let readme = fs.read("README.md")
+  let code = fs.read("markdown.bx")
+  let fields = code.slice(code.find("type Options") ?? 0, code.find("  // A visitor's text as HTML") ?? 0)
+  var count = 0
+  for line in fields.split("\n") {
+    let colon = line.find(": ") ?? 0
+    let name = line.slice(0, colon).trim()
+    if line.starts_with("  ") and not line.starts_with("   ") and not name.contains(" ") and name != "" {
+      count++
+      assert_eq("{name}: {readme.contains("`{name}`")}", "{name}: true")
+    }
+  }
+  assert_eq(count > 45, true)
+}

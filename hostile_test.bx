@@ -1,0 +1,109 @@
+/*
+  hostile_test.bx: texts made to be slow. The time each one takes has to
+  grow like its size: twice the text, about twice the time.
+
+  The first ones are cmark's (test/pathological_tests.py), written again.
+*/
+
+import markdown
+import time
+
+fn lines(n: Int, line: fn(Int) -> String) -> String {
+  var out: List[String] = []
+  for i in 0..n {
+    out.push(line(i))
+  }
+  out.join("")
+}
+
+type Case {
+  name: String
+  text: String
+}
+
+fn cases(n: Int) -> List[Case] {
+  [
+    Case("strong in emphasis", "*a **a ".repeat(n) + "b" + " a** a*".repeat(n)),
+    Case("emphasis that never opens", "a_ ".repeat(n)),
+    Case("emphasis that never closes", "_a ".repeat(n)),
+    Case("marks of other lengths", "a**b" + "c* ".repeat(n)),
+    Case("links that never open", "a]".repeat(n)),
+    Case("links that never close", "[a".repeat(n)),
+    Case("links and emphasis", "[ a_".repeat(n)),
+    Case("brackets", "[".repeat(n) + "a" + "]".repeat(n)),
+    Case("images", "![[]()".repeat(n)),
+    Case("addresses that never close", "[a](<b".repeat(n)),
+    Case("parentheses", "[a](" + "(".repeat(n)),
+    Case("titles that never close", "[a](b \"".repeat(n)),
+    Case("quotes", "> ".repeat(n) + "a"),
+    Case("deep lists", lines(n / 100, fn(i) => "  ".repeat(i) + "* a\n")),
+    Case("backquotes", lines(n / 100, fn(i) => "e" + "`".repeat(i))),
+    Case("comments", "</" + "<!--".repeat(n)),
+    Case("declarations", "<?a <!A <![CDATA[ ".repeat(n / 4)),
+    Case("tables that could be", "aaa\rbbb\n-\n".repeat(n / 4)),
+    Case("a table with empty cells", "|a|b\n|-|-\n" + "|".repeat(n)),
+    Case("short rows", "|a".repeat(n / 50) + "\n" + "|-".repeat(n / 50) + "\n" + "|a\n".repeat(n)),
+    Case("labels", lines(n / 4, fn(i) => "[x{i}]: /url\n\n[x]\n\n")),
+    Case("a long address, often", "[x]: /" + "u".repeat(n) + "\n\n" + "[x]\n".repeat(n)),
+    Case("one footnote, often", "[^a]: b\n\n" + "[^a]".repeat(n)),
+    Case("many footnotes", lines(n / 8, fn(i) => "[^{i}] [^{i}]\n\n[^{i}]: b\n\n")),
+    Case("definitions under a line", "[a]: b\n".repeat(n / 4) + "===\n".repeat(n / 4)),
+    Case("same titles", "# a\n".repeat(n)),
+    Case("entities", "&amp".repeat(n)),
+    Case("mail addresses", "a@a.a_".repeat(n)),
+    Case("web addresses", "www.a(".repeat(n)),
+    Case("words that are terms", "a\n: b\n\n".repeat(n / 4)),
+    Case("formulas", "$a$$b ".repeat(n)),
+    Case("braces", "# a \{.b \n".repeat(n)),
+    Case("wikilinks", "[[a|".repeat(n)),
+    Case("emoji", ":a:b".repeat(n)),
+  ]
+}
+
+fn took(run: fn() -> Int) -> Int {
+  var best = 1 << 60
+  for turn in 0..3 {
+    let start = time.now().ns
+    let _ = run()
+    let ns = time.now().ns - start
+    best = ns < best ? ns : best
+  }
+  best
+}
+
+// Eight times the text may take forty times as long: room for a busy
+// computer, and far from the sixty-four of a square.
+fn test_time_grows_like_the_text() {
+  let set = markdown.everything()
+  let small = cases(4000)
+  let big = cases(32000)
+  var slow: List[String] = []
+  for i in 0..small.len() {
+    let a = took(fn() => set.html(small[i].text).len())
+    let b = took(fn() => set.html(big[i].text).len())
+    if b > a * 40 and b > 200_000_000 {
+      slow.push("{small[i].name}: {a / 1000} then {b / 1000} us")
+    }
+  }
+  assert_eq(slow, [])
+}
+
+// The tree and the Markdown it's written as, for the same texts.
+fn test_trees_of_hostile_texts() {
+  let set = markdown.everything()
+  for c in cases(2000) {
+    let doc = set.parse(c.text)
+    let size = doc.with_root(doc.root()).html().len()
+    assert_eq("{c.name}: {size > 0 and size <= doc.html().len() + 1000}", "{c.name}: true")
+    assert_eq("{c.name}: {doc.markdown().len() < c.text.len() * 200 + 1000}", "{c.name}: true")
+  }
+}
+
+// A small text can't become a huge page.
+fn test_the_output_has_a_limit_too() {
+  let set = markdown.Options(max_growth: 100_000, max_cells: 1000)
+  for c in cases(20000) {
+    let size = set.html(c.text).len()
+    assert_eq("{c.name}: {size < c.text.len() * 40 + 200_000}", "{c.name}: true")
+  }
+}

@@ -1,0 +1,238 @@
+/*
+  tree_test.bx: looking through a text's tree, changing it, and the HTML and
+  the words it gives afterwards.
+*/
+
+import http
+import markdown
+
+let MENU = """
+  # Le menu
+
+  Un [café](/cafe "Chaud") et une ![photo](cafe.png).
+
+  ```php main.php
+  echo 1;
+  ```
+
+  - [x] Latte
+  - [ ] Moka
+
+  | Boisson | Prix |
+  | :------ | ---: |
+  | Latte   | 5,25 |
+
+  ## Les heures
+  """
+
+fn kinds(nodes: List[markdown.Node]) -> List[markdown.Kind] {
+  var out: List[markdown.Kind] = []
+  for n in nodes {
+    out.push(n.kind)
+  }
+  out
+}
+
+fn page(nodes: List[markdown.Node]) -> markdown.Document {
+  markdown.parse("").with_root(markdown.Node(kind: markdown.Page, children: nodes))
+}
+
+fn node(kind: markdown.Kind, nodes: List[markdown.Node]) -> markdown.Node {
+  markdown.Node(kind: kind, children: nodes)
+}
+
+// ================================================================ looking
+
+fn test_what_a_tree_holds() {
+  let doc = markdown.parse(MENU)
+  let top = doc.root().children
+  assert_eq(kinds(top), [markdown.Heading, markdown.Paragraph, markdown.CodeBlock, markdown.BulletList, markdown.Table, markdown.Heading])
+  assert_eq(top[0].level, 1)
+  assert_eq(top[2].language, "php main.php")
+  assert_eq(top[2].text, "echo 1;\n")
+  assert_eq(top[2].line, 5)
+  assert_eq(top[3].children[0].checked ?? false, true)
+  assert_eq(top[3].children[1].checked ?? true, false)
+  assert_eq(top[4].children[0].header, true)
+  assert_eq(top[4].children[1].children[1].align, "right")
+  assert_eq(top[4].children[1].children[0].align, "left")
+
+  let link = doc.links()[0]
+  assert_eq("{link.url} {link.title} {link.plain()}", "/cafe Chaud café")
+  assert_eq(doc.images()[0].url, "cafe.png")
+  assert_eq(doc.nodes(markdown.Cell).len(), 4)
+}
+
+fn test_headings_and_contents() {
+  let doc = markdown.Options(heading_ids: true).parse(MENU)
+  let titles = doc.headings()
+  assert_eq(titles.len(), 2)
+  assert_eq("{titles[1].level} {titles[1].id} {titles[1].text}", "2 les-heures Les heures")
+  assert_eq(doc.toc(), "<ul>\n<li><a href=\"#le-menu\">Le menu</a>\n<ul>\n<li><a href=\"#les-heures\">Les heures</a></li>\n</ul>\n</li>\n</ul>\n")
+  assert_eq(markdown.parse("# A & b").toc(), "<ul>\n<li>A &amp; b</li>\n</ul>\n")
+}
+
+fn test_a_jump_between_levels_opens_one_list() {
+  let set = markdown.Options(heading_ids: true)
+  assert_eq(set.parse("### a\n# b\n#### c\n## d\n").toc().split("<ul>").len(), 3)
+}
+
+// `[TOC]` shows the headings as they are after a change; an id stays, so the
+// links to it still work.
+fn test_a_table_of_contents_follows_the_changes() {
+  let set = markdown.Options(heading_ids: true, toc_marker: "[TOC]")
+  let doc = set.parse("[TOC]\n\n# Un\n").render(markdown.Text, fn(n) => markdown.words("Deux"))
+  assert_eq(doc.html(), "<ul>\n<li><a href=\"#un\">Deux</a></li>\n</ul>\n<h1 id=\"un\">Deux</h1>\n")
+  assert_eq(doc.markdown(), "[TOC]\n\n# Deux\n")
+}
+
+fn test_plain_words() {
+  let set = markdown.everything()
+  let text = "# Un *deux*\n\nTrois `qua  tre`\ncinq  \nsix &copy; &#65; :coffee: <b>x</b> $y$ \"z\" <https://a.b> \\* &ngE;\n\n    code\n\n$$\nmath\n$$\n\nLatte\n: Bon\n\n| a | b |\n| - | - |\n| c | d |\n"
+  assert_eq(
+    set.text(text),
+    "Un deux\nTrois qua  tre cinq\nsix © A ☕ x y “z” https://a.b * ≧̸\ncode\nmath\nLatte\nBon\na\tb\nc\td"
+  )
+}
+
+fn test_a_nodes_words() {
+  let doc = markdown.Options(math: true).parse("- a **b** `c` $d$\n  e  \n  f\n\n```\ng\n```\n\n$$\nh\n$$\n\n| i | j |\n| - | - |\n| k | l |\n")
+  assert_eq(doc.root().plain(), "a b c d e\nf\ng\n\nh\n\ni\tj\nk\tl")
+}
+
+// ================================================================ changing
+
+fn test_new_addresses() {
+  let doc = markdown.parse("[a](/b) ![c](d.png)")
+    .with_links(fn(url) => "https://montreal.ca" + url)
+    .with_images(fn(url) => "/img/" + url)
+  assert_eq(doc.html(), "<p><a href=\"https://montreal.ca/b\">a</a> <img src=\"/img/d.png\" alt=\"c\" /></p>\n")
+  assert_eq(doc.markdown(), "[a](https://montreal.ca/b) ![c](/img/d.png)\n")
+}
+
+// A function of yours that colors code.
+fn colored(n: markdown.Node) -> markdown.Node {
+  markdown.raw("<pre class=\"code\">" + http.escape(n.text) + "</pre>")
+}
+
+fn test_a_renderer_of_your_own() {
+  let doc = markdown.parse("Un\n\n```php\na < b\n```\n").render(markdown.CodeBlock, colored)
+  assert_eq(doc.html(), "<p>Un</p>\n<pre class=\"code\">a &lt; b\n</pre>\n")
+
+  let inline = markdown.parse("Un *mot* ici").render(markdown.Italic, fn(n) => markdown.raw("<i>" + http.escape(n.plain()) + "</i>"))
+  assert_eq(inline.html(), "<p>Un <i>mot</i> ici</p>\n")
+}
+
+fn test_nodes_leave_and_multiply() {
+  let doc = markdown.parse("Un **deux** ![x](y)\n\n---\n\ntrois\n")
+  assert_eq(doc.filter(fn(n) => n.kind != markdown.Image and n.kind != markdown.Divider).html(), "<p>Un <strong>deux</strong> </p>\n<p>trois</p>\n")
+
+  // A group's nodes take its place: bold words without their marks.
+  assert_eq(doc.render(markdown.Bold, fn(n) => markdown.group(n.children)).html().contains("<p>Un deux "), true)
+  assert_eq(doc.render(markdown.Divider, fn(n) => markdown.group([n, n])).html().split("<hr />").len(), 3)
+}
+
+fn test_every_change_starts_from_the_last_one() {
+  let doc = markdown.parse("[a](b)")
+  let twice = doc.with_links(fn(url) => url + "1").with_links(fn(url) => url + "2")
+  assert_eq(twice.html(), "<p><a href=\"b12\">a</a></p>\n")
+  assert_eq(doc.html(), "<p><a href=\"b\">a</a></p>\n")
+}
+
+fn test_a_changed_tree_is_read_again() {
+  let set = markdown.Options(heading_ids: true, excerpt_end: "…")
+  let doc = set.parse("# Un\n\nDeux trois\n").render(markdown.Text, fn(n) => markdown.words(n.text.upper()))
+  assert_eq(doc.headings()[0].id, "un")
+  assert_eq(doc.headings()[0].text, "UN")
+  assert_eq(doc.text(), "UN\nDEUX TROIS")
+  assert_eq(doc.excerpt(6), "DEUX…")
+}
+
+fn test_vouched_nodes() {
+  let link = markdown.Node(kind: markdown.Link, url: "binx:menu", children: [markdown.words("a")])
+  assert_eq(page([link]).html(), "<p><a>a</a></p>\n")
+  assert_eq(page([markdown.vouch(link, "binx:menu")]).html(), "<p><a href=\"binx:menu\">a</a></p>\n")
+  assert_eq(markdown.is_vouched(link, ""), false)
+
+  let tag = markdown.Node(kind: markdown.HtmlTag, text: "<kbd>")
+  assert_eq(page([tag]).html(), "<p>&lt;kbd&gt;</p>\n")
+  assert_eq(page([markdown.vouch(tag, "<kbd>")]).html(), "<p><kbd></p>\n")
+  assert_eq(page([markdown.vouch(markdown.Node(kind: markdown.HtmlBlock, text: "<hr>\n"), "<hr>\n")]).html(), "<hr>\n")
+}
+
+// GitHub's list of tags also holds for what the program vouches for.
+fn test_filtered_tags_in_a_tree() {
+  let doc = markdown.Options(filter_tags: true).parse("").with_root(markdown.Node(kind: markdown.Page, children: [
+    markdown.vouch(markdown.Node(kind: markdown.HtmlBlock, text: "<title>\n"), "<title>\n"),
+    markdown.vouch(markdown.Node(kind: markdown.HtmlTag, text: "<title>"), "<title>"),
+  ]))
+  assert_eq(doc.html(), "&lt;title>\n<p>&lt;title></p>\n")
+}
+
+// ================================================================ trees made by hand
+
+// A node where it doesn't belong gets the ones it needs around it.
+fn test_any_tree_can_be_written() {
+  let a = markdown.words("a")
+  assert_eq(page([a]).html(), "<p>a</p>\n")
+  assert_eq(page([node(markdown.Item, [a])]).html(), "<ul>\n<li>a</li>\n</ul>\n")
+  assert_eq(page([node(markdown.BulletList, [a])]).html(), "<ul>\n<li>a</li>\n</ul>\n")
+  assert_eq(page([node(markdown.Cell, [a])]).html(), "<p>a</p>\n")
+  assert_eq(page([node(markdown.Row, [node(markdown.Cell, [a])])]).html(), "<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n</table>\n")
+  assert_eq(page([node(markdown.Table, [])]).html(), "")
+  assert_eq(page([node(markdown.Term, [a])]).html(), "<dl>\n<dt>a</dt>\n</dl>\n")
+  assert_eq(page([node(markdown.Meaning, [a])]).html(), "<dl>\n<dd>a</dd>\n</dl>\n")
+  assert_eq(page([node(markdown.Definitions, [node(markdown.Term, [a]), a])]).html(), "<dl>\n<dt>a</dt>\n<dd>a</dd>\n</dl>\n")
+  assert_eq(page([markdown.group([a, markdown.Node(kind: markdown.Divider)])]).html(), "<p>a</p>\n<hr />\n")
+  assert_eq(page([node(markdown.Paragraph, [node(markdown.Quote, [a]), markdown.Node(kind: markdown.CodeBlock, text: "b")])]).html(), "<p>a<code>b</code></p>\n")
+  assert_eq(page([markdown.Node(kind: markdown.Heading, level: 9, children: [a]), markdown.Node(kind: markdown.Heading, level: 0, children: [a])]).html(), "<h6>a</h6>\n<h1>a</h1>\n")
+}
+
+fn test_a_table_made_by_hand() {
+  let cell = fn(text: String) => node(markdown.Cell, [markdown.words(text)])
+  var right = cell("b")
+  right.align = "right"
+  let table = node(markdown.Table, [node(markdown.Row, [cell("a"), right]), node(markdown.Row, [cell("c"), cell("d"), cell("trop")]), node(markdown.Row, [cell("e")])])
+  assert_eq(
+    page([table]).html(),
+    "<table>\n<thead>\n<tr>\n<th>a</th>\n<th align=\"right\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>c</td>\n<td align=\"right\">d</td>\n</tr>\n<tr>\n<td>e</td>\n<td align=\"right\"></td>\n</tr>\n</tbody>\n</table>\n"
+  )
+}
+
+fn test_footnotes_made_by_hand() {
+  let note = markdown.Node(kind: markdown.Footnote, text: "un", children: [node(markdown.Paragraph, [markdown.words("a")])])
+  let html = page([markdown.Node(kind: markdown.FootnoteRef, text: "un"), markdown.Node(kind: markdown.FootnoteRef, text: "deux"), note]).html()
+  assert_eq(html.contains("<a href=\"#fn-un\" id=\"fnref-un\" data-footnote-ref>1</a></sup>"), true)
+  assert_eq(html.contains("[^deux]"), true)
+}
+
+fn test_alerts_and_attributes_made_by_hand() {
+  let alert = markdown.Node(kind: markdown.Alert, text: "tip", title: "Truc", children: [markdown.words("a")])
+  assert_eq(page([alert]).html(), "<div class=\"markdown-alert markdown-alert-tip\">\n<p class=\"markdown-alert-title\">Truc</p>\n<p>a</p>\n</div>\n")
+
+  let link = markdown.Node(kind: markdown.Link, url: "/a b", id: "x y", classes: ["un deux", ""], attributes: {"data-n": "1 \"2\"", "": "x", "onclick": "x", "style": "x"}, children: [markdown.words("a")])
+  assert_eq(page([link]).html(), "<p><a href=\"/a%20b\" class=\"un deux\" id=\"x-y\" data-n=\"1 &quot;2&quot;\">a</a></p>\n")
+}
+
+// ================================================================ big trees
+
+// A tree that nobody uses any more is freed on another core. Nothing in it
+// may still be in use: the nodes taken from it, the settings, the next tree.
+fn test_big_trees_come_and_go() {
+  let set = markdown.Options(references: {"port": "https://example.com/port"})
+  let text = "# Un *deux* [trois][port]\n\n- quatre\n- [x] cinq\n\n".repeat(400)
+  var words = 0
+  for k in 0..40 {
+    let texts = set.parse(text).nodes(markdown.Text)
+    let doc = set.parse(text)
+    let root = doc.root()
+    let moved = doc.with_links(fn(url) => url + "?a=1")
+    words += moved.with_root(root).links().len() + moved.map(fn(n) => n).html().len()
+    for n in texts {
+      words += n.text.len()
+    }
+    words += root.children.len() + doc.markdown().len()
+  }
+  assert_eq(words % 40, 0)
+  assert_eq(words > 0, true)
+}

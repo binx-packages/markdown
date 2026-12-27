@@ -1,0 +1,225 @@
+/*
+  options_test.bx: each setting, alone. What the specifications already
+  check (tables, lists, emphasis, ...) is in suite_test.bx.
+*/
+
+import http
+import markdown
+
+fn one(set: markdown.Options, text: String, html: String) {
+  assert_eq(set.html(text), html)
+}
+
+// ================================================================ in one line
+
+fn test_the_short_ways() {
+  assert_eq(markdown.html("# Bonjour **Montréal**"), "<h1>Bonjour <strong>Montréal</strong></h1>\n")
+  assert_eq(markdown.html(""), "")
+  assert_eq(markdown.inline("Le *vieux* port\n"), "Le <em>vieux</em> port")
+  assert_eq(markdown.inline("# pas un titre"), "# pas un titre")
+  assert_eq(markdown.trusted_html("<b>gras</b>"), "<p><b>gras</b></p>\n")
+  assert_eq(markdown.text("# Menu\n\nUn **bon** café"), "Menu\nUn bon café")
+  assert_eq(markdown.excerpt("# Menu\n\nUn **bon** café à Montréal", 12), "Un bon café...")
+  assert_eq(markdown.format("Menu\n===\n* un\n* deux"), "# Menu\n\n- un\n- deux\n")
+  assert_eq(markdown.parse("[a](/b)").links()[0].url, "/b")
+}
+
+// What comes out goes in a page as it is: the types agree.
+fn test_the_html_goes_in_a_page() {
+  let page = http.html(markdown.html("**oui** <script>alert(1)</script>"))
+  assert_eq(page.body, "<p><strong>oui</strong> &lt;script&gt;alert(1)&lt;/script&gt;</p>\n")
+}
+
+fn test_the_text_is_cleaned_first() {
+  assert_eq(markdown.html("﻿# a\r\nb\rc\0"), "<h1>a</h1>\n<p>b\nc�</p>\n")
+}
+
+// ================================================================ GitHub's additions
+
+fn test_each_addition_can_be_off() {
+  let off = markdown.commonmark()
+  one(off, "| a |\n| - |\n", "<p>| a |\n| - |</p>\n")
+  one(off, "~~a~~ - [ ] b www.montreal.ca", "<p>~~a~~ - [ ] b www.montreal.ca</p>\n")
+  one(off, "- [ ] b", "<ul>\n<li>[ ] b</li>\n</ul>\n")
+}
+
+fn test_addresses_alone() {
+  let set = markdown.Options()
+  one(set, "voir www.montreal.ca.", "<p>voir <a href=\"http://www.montreal.ca\">www.montreal.ca</a>.</p>\n")
+  one(set, "https://montreal.ca/a?b=1&c=2", "<p><a href=\"https://montreal.ca/a?b=1&amp;c=2\">https://montreal.ca/a?b=1&amp;c=2</a></p>\n")
+  one(set, "info@example.com", "<p><a href=\"mailto:info@example.com\">info@example.com</a></p>\n")
+}
+
+// ================================================================ more to write with
+
+fn test_footnotes() {
+  let set = markdown.Options(footnotes: true)
+  let html = set.html("Un[^a] deux[^a] trois[^b] rien[^c]\n\n[^b]: B\n[^a]: A\n\n    encore\n")
+  assert_eq(html.contains("rien[^c]"), true)
+  assert_eq(html.contains('<a href="#fn-a" id="fnref-a-2" data-footnote-ref>1</a>'), true)
+  assert_eq((html.find("<p>A</p>") ?? 0) < (html.find("<p>B ") ?? 0), true)
+  assert_eq(html.contains('<p>encore <a href="#fnref-a" class="footnote-backref"'), true)
+}
+
+fn test_a_footnote_that_ends_with_code() {
+  let html = markdown.Options(footnotes: true, back_text: "retour", back_label: "Retour à").html("Un[^a]\n\n[^a]: B\n\n    - c\n")
+  assert_eq(html.ends_with(
+    "<li id=\"fn-a\">\n<p>B</p>\n<ul>\n<li>c</li>\n</ul>\n<a href=\"#fnref-a\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Retour à 1\">retour</a>\n</li>\n</ol>\n</section>\n"
+  ), true)
+}
+
+fn test_ids_and_anchors() {
+  let set = markdown.Options(heading_ids: true)
+  one(set, "# Poutine & Café!\n# A_b-C\n", "<h1 id=\"poutine--café\">Poutine &amp; Café!</h1>\n<h1 id=\"a_b-c\">A_b-C</h1>\n")
+  one(set, "# ÉTÉ\n# été\n# été-1\n# ???\n", "<h1 id=\"été\">ÉTÉ</h1>\n<h1 id=\"été-1\">été</h1>\n<h1 id=\"été-1-1\">été-1</h1>\n<h1>???</h1>\n")
+
+  let anchors = markdown.Options(heading_ids: true, anchors: true, anchor_text: "§", id_prefix: "doc-")
+  one(anchors, "## Prix", "<h2 id=\"doc-prix\">Prix <a class=\"anchor\" href=\"#doc-prix\" aria-hidden=\"true\">§</a></h2>\n")
+}
+
+fn test_the_table_of_contents() {
+  let set = markdown.Options(heading_ids: true, toc_marker: "[TOC]", toc_from: 2, toc_to: 3)
+  let html = set.html("# Un\n\n[TOC]\n\n## Deux *fois*\n\n#### Non\n\n### Trois\n\n## Quatre\n")
+  assert_eq(html.contains(
+    "<ul>\n<li><a href=\"#deux-fois\">Deux fois</a>\n<ul>\n<li><a href=\"#trois\">Trois</a></li>\n</ul>\n</li>\n<li><a href=\"#quatre\">Quatre</a></li>\n</ul>\n"
+  ), true)
+  assert_eq(html.contains("[TOC]"), false)
+  assert_eq(set.parse("rien").toc(), "")
+}
+
+fn test_definitions() {
+  let set = markdown.Options(definitions: true)
+  one(set, "Latte\nMoka\n: Du lait\n: Du chocolat\n", "<dl>\n<dt>Latte</dt>\n<dt>Moka</dt>\n<dd>Du lait</dd>\n<dd>Du chocolat</dd>\n</dl>\n")
+
+  // Two terms, the second after its own empty line, and a loose meaning.
+  one(
+    set,
+    "Latte\n: Du lait\n\nMoka\n\n: Du chocolat\n\n  et du *café*\n\nFin\n",
+    "<dl>\n<dt>Latte</dt>\n<dd>Du lait</dd>\n<dt>Moka</dt>\n<dd>\n<p>Du chocolat</p>\n<p>et du <em>café</em></p>\n</dd>\n</dl>\n<p>Fin</p>\n"
+  )
+  one(set, "> Latte\n> : Du lait\n\n: seul\n", "<blockquote>\n<dl>\n<dt>Latte</dt>\n<dd>Du lait</dd>\n</dl>\n</blockquote>\n<p>: seul</p>\n")
+  one(set, "- Latte\n  : Du lait\n\n  Moka\n  : Du chocolat\n", "<ul>\n<li>\n<dl>\n<dt>Latte</dt>\n<dd>Du lait</dd>\n<dt>Moka</dt>\n<dd>Du chocolat</dd>\n</dl>\n</li>\n</ul>\n")
+}
+
+fn test_alerts() {
+  let set = markdown.Options(alerts: true, alert_titles: {"tip": "Truc"})
+  one(set, "> [!NOTE]\n> Fermé lundi\n", "<div class=\"markdown-alert markdown-alert-note\">\n<p class=\"markdown-alert-title\">Note</p>\n<p>Fermé lundi</p>\n</div>\n")
+  for name in ["tip", "important", "warning", "caution"] {
+    assert_eq(set.html("> [!{name}] <b>\n> x\n").starts_with("<div class=\"markdown-alert markdown-alert-{name}\">\n<p class=\"markdown-alert-title\">&lt;b&gt;</p>\n"), true)
+  }
+  assert_eq(set.html("> [!Tip]\n> x").contains(">Truc</p>"), true)
+  one(set, "> [!NOTE] Les <b>heures</b>\n> x\n", "<div class=\"markdown-alert markdown-alert-note\">\n<p class=\"markdown-alert-title\">Les &lt;b&gt;heures&lt;/b&gt;</p>\n<p>x</p>\n</div>\n")
+  for text in ["[!NOPE]", "[!NOTE", "[!x", "[NOTE]", "[!"] {
+    assert_eq(set.html("> {text}").starts_with("<blockquote>"), true)
+  }
+}
+
+fn test_smart_punctuation() {
+  let set = markdown.Options(smart: true)
+  one(set, "\"Un 'deux'\" -- trois --- quatre...", "<p>“Un ‘deux’” – trois — quatre…</p>\n")
+  one(markdown.Options(smart: true, quotes: ["« ", " »", "‹", "›"]), "\"Un 'deux'\"", "<p>« Un ‹deux› »</p>\n")
+}
+
+fn test_front_matter() {
+  let set = markdown.Options(front_matter: true)
+  one(set, "---\ntitle: Menu\n---\n# Un\n", "<h1>Un</h1>\n")
+  let doc = set.parse("---\ntitle: Menu\ncity: Montréal\n---\n# Un\n")
+  assert_eq(doc.front_matter, "title: Menu\ncity: Montréal\n")
+  assert_eq(doc.front_matter_kind, "yaml")
+  assert_eq(doc.root().children[0].line, 5)
+  assert_eq(doc.markdown(), "---\ntitle: Menu\ncity: Montréal\n---\n\n# Un\n")
+
+  let toml = set.parse("+++\na = 1\n+++\nUn\n")
+  assert_eq("{toml.front_matter_kind} {toml.front_matter}", "toml a = 1\n")
+  assert_eq(toml.markdown(), "+++\na = 1\n+++\n\nUn\n")
+  assert_eq(set.parse("---\n---\nUn\n").html(), "<p>Un</p>\n")
+  assert_eq(set.parse("---\na: 1\n...\nUn\n").front_matter, "a: 1\n")
+  assert_eq(set.parse("---\nsans fin\n").front_matter_kind, "")
+  assert_eq(markdown.parse("---\na: 1\n---\n").front_matter_kind, "")
+}
+
+fn test_attributes() {
+  let set = markdown.Options(attributes: true)
+  one(set, "# Prix \{#prix .grand .bleu data-n=1 title=\"a \\\" b\" onclick=x style='y' lang=fr}", "<h1 id=\"prix\" class=\"grand bleu\" data-n=\"1\" title=\"a &quot; b\" lang=\"fr\">Prix</h1>\n")
+  one(set, "[a](/b)\{.bouton} ![c](d.png)\{width=20 height=\"30\" aria-label=z nope}", "<p><a href=\"/b\" class=\"bouton\">a</a> <img src=\"d.png\" alt=\"c\" width=\"20\" height=\"30\" aria-label=\"z\" /></p>\n")
+  one(set, "# Prix \{pas fini", "<h1>Prix \{pas fini</h1>\n")
+  one(set, "# \{seul", "<h1>\{seul</h1>\n")
+  one(markdown.Options(attributes: true, allowed_attributes: ["*"]), "# a \{onclick=x}", "<h1 onclick=\"x\">a</h1>\n")
+  one(markdown.Options(attributes: true, allowed_attributes: []), "# a \{title=x #b}", "<h1 id=\"b\">a</h1>\n")
+}
+
+fn test_math() {
+  let set = markdown.Options(math: true)
+  one(set, "Un $a<b$, $$c$$, $5 et $6.", "<p>Un <span class=\"math math-inline\">a&lt;b</span>, <span class=\"math math-display\">c</span>, $5 et $6.</p>\n")
+  one(set, "$$\nx < y\n$$\n", "<div class=\"math math-display\">x &lt; y\n</div>\n")
+}
+
+fn test_emoji_names() {
+  let set = markdown.Options(emoji: true)
+  one(set, ":coffee: :pas_un_nom: :+1:", "<p>☕ :pas_un_nom: 👍</p>\n")
+}
+
+fn test_more_marks() {
+  one(markdown.Options(superscript: true), "x^2^", "<p>x<sup>2</sup></p>\n")
+  one(markdown.Options(subscript: true), "H~2~O ~~non~~", "<p>H<sub>2</sub>O <del>non</del></p>\n")
+  one(markdown.Options(highlight: true), "==oui==", "<p><mark>oui</mark></p>\n")
+  one(markdown.Options(insert: true), "++oui++", "<p><ins>oui</ins></p>\n")
+  one(markdown.Options(underline: true), "__oui__ **non**", "<p><u>oui</u> <strong>non</strong></p>\n")
+  one(markdown.Options(spoilers: true), "||oui||", "<p><span class=\"spoiler\">oui</span></p>\n")
+  one(markdown.Options(), "x^2^ ==non== ++non++ ||non||", "<p>x^2^ ==non== ++non++ ||non||</p>\n")
+}
+
+fn test_wikilinks() {
+  let set = markdown.Options(wikilinks: true)
+  one(set, "[[Menu du jour]] [[menu|Le menu]]", "<p><a href=\"Menu%20du%20jour\">Menu du jour</a> <a href=\"menu\">Le menu</a></p>\n")
+}
+
+fn test_references_of_your_own() {
+  let set = markdown.Options(references: {"Ville": "https://montreal.ca", "autre": "/a b"})
+  one(set, "[ville] [x][VILLE] [autre]\n\n[autre]: /la-sienne\n", "<p><a href=\"https://montreal.ca\">ville</a> <a href=\"https://montreal.ca\">x</a> <a href=\"/la-sienne\">autre</a></p>\n")
+}
+
+// ================================================================ how the HTML looks
+
+fn test_line_breaks() {
+  one(markdown.Options(hard_breaks: true), "un\ndeux", "<p>un<br />\ndeux</p>\n")
+  one(markdown.Options(soft_break: " "), "un\ndeux", "<p>un deux</p>\n")
+  one(markdown.Options(xhtml: false), "un  \ndeux\n\n---\n\n![a](b)", "<p>un<br>\ndeux</p>\n<hr>\n<p><img src=\"b\" alt=\"a\"></p>\n")
+}
+
+fn test_code_classes() {
+  one(markdown.Options(code_class: "lang-"), "```php\n```", "<pre><code class=\"lang-php\"></code></pre>\n")
+  one(markdown.Options(), "```language-php\n```", "<pre><code class=\"language-php\"></code></pre>\n")
+  one(markdown.Options(), "```a\"b&<\n```", "<pre><code class=\"language-a&quot;b&amp;&lt;\"></code></pre>\n")
+}
+
+fn test_what_links_carry() {
+  let set = markdown.Options(link_rel: "nofollow", away_rel: "noopener", away_target: "_blank")
+  one(set, "[a](/b) [c](https://example.com) [d](//example.com)", "<p><a href=\"/b\" rel=\"nofollow\">a</a> <a href=\"https://example.com\" rel=\"noopener\" target=\"_blank\">c</a> <a href=\"//example.com\" rel=\"noopener\" target=\"_blank\">d</a></p>\n")
+}
+
+fn test_bold_in_bold() {
+  one(markdown.Options(), "**a **b** c**", "<p><strong>a <strong>b</strong> c</strong></p>\n")
+  one(markdown.github(), "**a **b** c**", "<p><strong>a b c</strong></p>\n")
+}
+
+fn test_excerpts() {
+  assert_eq(markdown.excerpt("Un deux trois", 100), "Un deux trois")
+  assert_eq(markdown.excerpt("Un deux trois", 7), "Un deux...")
+  assert_eq(markdown.excerpt("Un deux trois", 9), "Un deux...")
+  assert_eq(markdown.excerpt("Déjàvu", 4), "Déjà...")
+  assert_eq(markdown.excerpt("Un deux", 0), "")
+  assert_eq(markdown.excerpt("# Seul", 10), "Seul")
+  assert_eq(markdown.Options(excerpt_end: "…").excerpt("Un deux", 3), "Un…")
+}
+
+// ================================================================ limits
+
+fn test_the_limits() {
+  one(markdown.Options(max_size: 5), "**a&b**", "<pre><code>**a&amp;b**\n</code></pre>\n")
+  assert_eq(markdown.Options(max_size: 5).parse("**abc**").root().children[0].kind == markdown.CodeBlock, true)
+  one(markdown.Options(max_nesting: 2), "> > > a", "<blockquote>\n<blockquote>\n<p>&gt; a</p>\n</blockquote>\n</blockquote>\n")
+  one(markdown.Options(max_parentheses: 1), "[a](b(c)) [a](b((c)))", "<p><a href=\"b(c)\">a</a> [a](b((c)))</p>\n")
+  assert_eq(markdown.Options(max_cells: 4).html("|a|b|c|\n|-|-|-|\n|1|\n|2|\n|3|\n").contains("<td>3</td>"), false)
+  assert_eq(markdown.Options(max_growth: 100).html("[a]: /" + "x".repeat(90) + "\n\n" + "[a] ".repeat(100)).len() < 1500, true)
+}

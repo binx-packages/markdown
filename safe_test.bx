@@ -1,0 +1,196 @@
+/*
+  safe_test.bx: nothing in a visitor's text runs in a page, whatever the
+  settings.
+*/
+
+import markdown
+
+// Without a trusted text, only these tags may come out.
+let TAGS = " p h1 h2 h3 h4 h5 h6 blockquote ul ol li pre code div table thead tbody tr th td dl dt dd hr br em strong del sub sup mark ins u span a img input section "
+
+// The tag without what its quotes hold, and the addresses it had there.
+fn opened(tag: String) -> List[String] {
+  let parts = tag.split("\"")
+  var bare = ""
+  var addresses = ""
+  for i in 0..parts.len() {
+    if i % 2 == 0 {
+      bare = i == 0 ? parts[i] : bare + " " + parts[i]
+    } else if parts[i - 1].ends_with("href=") or parts[i - 1].ends_with("src=") {
+      addresses = addresses + parts[i] + "\n"
+    }
+  }
+  [bare, addresses]
+}
+
+// The first tag, address or attribute that shouldn't be there, or nothing.
+fn danger(html: String) -> String {
+  let parts = html.split("<")
+  for part in parts.slice(1, parts.len()) {
+    let tag = part.slice(0, part.find(">") ?? part.len())
+    let seen = opened(tag)
+    let bare = seen[0].starts_with("/") ? seen[0].slice(1, seen[0].len()) : seen[0]
+    let name = bare.slice(0, bare.find(" ") ?? bare.len())
+    if not TAGS.contains(" {name} ") or bare.contains(" on") or bare.contains(" style") {
+      return part
+    }
+    for address in seen[1].lower().split("\n") {
+      for bad in ["javascript:", "vbscript:", "data:"] {
+        if address.starts_with(bad) {
+          return part
+        }
+      }
+    }
+  }
+  ""
+}
+
+let ATTACKS = [
+  "<script>alert(1)</script>",
+  "<img src=x onerror=alert(1)>",
+  "a <svg/onload=alert(1)> b",
+  "<div>\n<iframe src=\"https://example.com\"></iframe>\n</div>",
+  "<!-- --><script>x</script>",
+  "<a href=\"javascript:alert(1)\">x</a>",
+  "[x](javascript:alert(1))",
+  "[x](JAVASCRIPT:alert(1))",
+  "[x](java\\script:alert(1))",
+  "[x](javascript&colon;alert(1))",
+  "[x](&#106;avascript:alert(1))",
+  "[x](&#x6A;avascript&#58;alert(1))",
+  "[x](<java\tscript:alert(1)>)",
+  "[x](vbscript:msgbox(1))",
+  "[x](data:text/html,<script>alert(1)</script>)",
+  "![x](data:text/html;base64,PHN2Zz4=)",
+  "![x](javascript:alert(1))",
+  "[x]\n\n[x]: javascript:alert(1)",
+  "[x][y]\n\n[y]: <javascript:alert(1)> 'z'",
+  "<javascript:alert(1)>",
+  "[x](/ \"\\\" onclick=alert(1) \\\"\")",
+  "![\" onerror=alert(1) \"](x.png)",
+  "```\" onclick=\"alert(1)\nx\n```",
+  "# x \{onclick=alert(1) style=\"x\" #a\"onclick=b}",
+  "# x \{#a&quot;onclick=b}",
+  "# x \{#a&lt;script&gt;}",
+  "# x \{.a&quot;onclick=b}",
+  "[x](/y)\{title=a&quot;onclick=b}",
+  "[x](/y)\{onmouseover=alert(1)}",
+  "[[javascript:alert(1)]]",
+  "[[javascript:alert(1)|x]]",
+  "a[^\"onclick=x]\n\n[^\"onclick=x]: <script>",
+  "> [!NOTE] <script>alert(1)</script>\n> x",
+  "$<script>$ $$\n<script>\n$$",
+  "| <script> |\n| --- |\n| <script> |",
+]
+
+fn test_nothing_runs() {
+  for text in ATTACKS {
+    for raw in [markdown.Escape, markdown.Remove] {
+      var set = markdown.everything()
+      set.raw_html = raw
+      assert_eq(danger(set.html(text)), "")
+      assert_eq(danger(set.inline(text)), "")
+
+      // The tree has no back door, and neither has the Markdown it writes.
+      let doc = set.parse(text)
+      assert_eq(danger(doc.html()), "")
+      assert_eq(danger(doc.map(fn(n) => n).html()), "")
+      assert_eq(danger(set.html(doc.markdown())), "")
+      assert_eq(danger(doc.toc()), "")
+    }
+  }
+}
+
+fn test_raw_html_escaped_or_removed() {
+  let text = "Un <b>gros</b> café\n\n<div>\n*a*\n</div>\n"
+  assert_eq(markdown.html(text), "<p>Un &lt;b&gt;gros&lt;/b&gt; café</p>\n&lt;div&gt;\n*a*\n&lt;/div&gt;\n")
+  assert_eq(markdown.Options(raw_html: markdown.Remove).html(text), "<p>Un gros café</p>\n")
+}
+
+// A link that would lead to a dangerous place keeps its words, and leads
+// nowhere.
+fn test_dangerous_links_lead_nowhere() {
+  assert_eq(markdown.html("[x](javascript:a) [y](/b)"), "<p><a>x</a> <a href=\"/b\">y</a></p>\n")
+  assert_eq(markdown.html("![x](ftp://a) ![y](https://a)"), "<p><img src=\"\" alt=\"x\" /> <img src=\"https://a\" alt=\"y\" /></p>\n")
+}
+
+fn test_the_schemes_are_yours() {
+  let set = markdown.Options(schemes: ["https", "binx-app.v2"], image_schemes: ["data"])
+  assert_eq(set.html("[a](http://b) [c](binx-app.v2:d) [e](HTTPS://f)"), "<p><a>a</a> <a href=\"binx-app.v2:d\">c</a> <a href=\"HTTPS://f\">e</a></p>\n")
+  assert_eq(set.html("![a](data:image/png,x)"), "<p><img src=\"data:image/png,x\" alt=\"a\" /></p>\n")
+  assert_eq(markdown.Options(schemes: ["*"]).html("[a](javascript:b)"), "<p><a href=\"javascript:b\">a</a></p>\n")
+}
+
+// GitHub's list of tags that never pass, even in a text you trust.
+fn test_filtered_tags() {
+  let set = markdown.Options(filter_tags: true)
+  assert_eq(set.trusted_html("<b>a</b> <title>b</title>\n\n<div>\n<script>c</script>\n<Style>\n</div>\n"), "<p><b>a</b> &lt;title>b&lt;/title></p>\n<div>\n&lt;script>c&lt;/script>\n&lt;Style>\n</div>\n")
+}
+
+fn test_trust_goes_through_the_tree() {
+  let doc = markdown.Options().parse_trusted("<b>a</b> [c](javascript:d)\n\n<div>\ne\n</div>\n")
+  let html = "<p><b>a</b> <a href=\"javascript:d\">c</a></p>\n<div>\ne\n</div>\n"
+  assert_eq(doc.html(), html)
+  assert_eq(doc.map(fn(n) => n).html(), html)
+}
+
+// Text put in a node by the program isn't trusted for being there.
+fn test_nodes_made_by_hand_are_checked() {
+  let doc = markdown.parse("a")
+  let bad = [
+    markdown.Node(kind: markdown.HtmlBlock, text: "<script>1</script>\n"),
+    markdown.Node(kind: markdown.Paragraph, children: [
+      markdown.Node(kind: markdown.HtmlTag, text: "<script>"),
+      markdown.Node(kind: markdown.Link, url: "javascript:x", children: [markdown.words("<b>")]),
+      markdown.Node(kind: markdown.Image, url: "javascript:x"),
+      markdown.Node(kind: markdown.Raw, text: "<script>"),
+      markdown.Node(kind: markdown.Code, text: "<script>"),
+    ]),
+    markdown.Node(kind: markdown.CodeBlock, text: "<script>", language: "\"><script>"),
+    markdown.Node(kind: markdown.Heading, id: "\"><script>", classes: ["\"><script>"], attributes: {"onclick": "x", "a\"b": "c", "title": "\"><script>"}, children: [markdown.words("x")]),
+  ]
+  let html = doc.with_root(markdown.Node(kind: markdown.Page, children: bad)).html()
+  assert_eq(danger(html), "")
+  assert_eq(html.contains("onclick"), false)
+}
+
+// ================================================================ random texts
+
+let PARTS = [
+  "<script>", "</script>", "javascript:", "\"", "'", "<", ">", "](", ")", "[", "![", "]", "[a]: ", "`", "*", "**", "_",
+  "~~", "\n", "\n\n", "> ", "- ", "1. ", "# ", "|", "\n|-|-|\n", "```", "\\", "&quot;", "&lt;", "&#106;", "avascript:",
+  " onclick=alert(1) ", "\{", "}", "#a", ".b", "title=", "href=", "$", "$$", "[^a]", "[^a]: ", "\n: ", "[[", "]]", "||",
+  "=", ":+1:", "www.a.b", "https://a.b", "a@b.c", "<https://a.b>", "<!--", "-->", "<?", "  ", "\t", "a", "é", "[!NOTE]", "---\n",
+]
+
+type Dice {
+  seed: Int
+  n: Int = 0
+
+  // A number from 0 to `size - 1`, in `n`: the same ones in every run.
+  var fn roll(self, size: Int) {
+    self.seed = (self.seed * 1103515245 + 12345) & 0x7FFFFFFF
+    self.n = (self.seed >> 8) % size
+  }
+}
+
+// Whatever a text is made of, its HTML is harmless, the tree says the same,
+// and nothing stops the program.
+fn test_random_texts_are_harmless() {
+  let sets = [markdown.Options(), markdown.github(), markdown.everything(), markdown.Options(raw_html: markdown.Remove, attributes: true)]
+  var dice = Dice(seed: 2026)
+  for turn in 0..4000 {
+    var parts: List[String] = []
+    for k in 0..12 {
+      dice.roll(PARTS.len())
+      parts.push(PARTS[dice.n])
+    }
+    let text = parts.join("")
+    let set = sets[turn % 4]
+    let doc = set.parse(text)
+    let html = doc.html()
+    if danger(html) != "" or danger(set.html(doc.markdown())) != "" or doc.map(fn(n) => n).html() != html {
+      assert_eq(text, "a harmless text")
+    }
+  }
+}

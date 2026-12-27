@@ -1,0 +1,171 @@
+/*
+  suite_test.bx: every example of the CommonMark and GitHub specifications,
+  and of the tests of cmark and cmark-gfm. Each has to give exactly the HTML
+  that's written there. Then the same texts go through the tree, and through
+  Markdown again.
+*/
+
+import fs
+import markdown
+
+type Example {
+  name: String
+  kind: String
+  text: String
+  html: String
+}
+
+// The examples of a file, as the specification writes them: 32 backquotes,
+// the text, a line with a dot, the HTML.
+fn examples(path: String) -> List[Example]! {
+  let fence = "`".repeat(32)
+  var out: List[Example] = []
+  var part = 0
+  var kind = ""
+  var text: List[String] = []
+  var html: List[String] = []
+  for line in fs.read(path).replace("→", "\t").split("\n") {
+    if part == 0 {
+      if line.starts_with(fence + " example") {
+        part = 1
+        kind = line.slice(40, line.len()).trim()
+        text = []
+        html = []
+      }
+    } else if line == fence {
+      part = 0
+      out.push(Example("{path} {out.len() + 1}", kind, text.join(""), html.join("")))
+    } else if part == 1 and line == "." {
+      part = 2
+    } else if part == 1 {
+      text.push(line + "\n")
+    } else {
+      html.push(line + "\n")
+    }
+  }
+  out
+}
+
+// The files under testdata/ are ours to trust.
+@trusted(html)
+fn mine(text: String) -> String {
+  text
+}
+
+// How many examples don't give the HTML they should, with what they gave.
+fn wrong(all: List[Example], settings: fn(Example) -> markdown.Options) -> List[String] {
+  var out: List[String] = []
+  for e in all {
+    let got = settings(e).trusted_html(mine(e.text))
+    if got != e.html {
+      out.push("{e.name}\n{e.text}\nwanted:\n{e.html}\ngot:\n{got}")
+    }
+  }
+  out
+}
+
+fn has(e: Example, word: String) -> Bool {
+  e.kind.contains(word)
+}
+
+// The extensions that an example of GitHub's files names.
+fn named(e: Example) -> markdown.Options {
+  markdown.Options(
+    tables: has(e, "table"),
+    strikethrough: has(e, "strikethrough"),
+    autolinks: has(e, "autolink"),
+    tasks: has(e, "disabled") or has(e, "tasklist"),
+    filter_tags: has(e, "tagfilter"),
+    footnotes: has(e, "footnotes"),
+    nested_bold: false
+  )
+}
+
+// ================================================================ the HTML
+
+fn test_every_example_of_commonmark() -> ! {
+  let all = examples("testdata/commonmark/spec.txt")
+  assert_eq(all.len(), 652)
+  assert_eq(wrong(all, fn(e) => markdown.commonmark()), [])
+}
+
+fn test_every_example_of_github() -> ! {
+  let all = examples("testdata/gfm/spec.txt")
+  assert_eq(all.len(), 672)
+  assert_eq(wrong(all, named), [])
+}
+
+fn test_cmarks_own_tests() -> ! {
+  assert_eq(wrong(examples("testdata/cmark/regression.txt"), fn(e) => markdown.commonmark()), [])
+
+  var smart = markdown.commonmark()
+  smart.smart = true
+  assert_eq(wrong(examples("testdata/cmark/smart.txt"), fn(e) => smart), [])
+}
+
+fn test_cmark_gfms_own_tests() -> ! {
+  assert_eq(wrong(examples("testdata/gfm/regression.txt"), named), [])
+
+  // This file has the box's attributes in another order than the
+  // specification, whose order the package follows, and one example that
+  // cmark-gfm itself doesn't check.
+  let set = markdown.Options(footnotes: true, filter_tags: true, nested_bold: false)
+  var checked: List[Example] = []
+  for e in examples("testdata/gfm/extensions.txt") {
+    if not e.html.contains("IGNORE") {
+      var one = e
+      one.html = e.html
+        .replace('<input type="checkbox" disabled="" />', '<input disabled="" type="checkbox">')
+        .replace('<input type="checkbox" checked="" disabled="" />', '<input checked="" disabled="" type="checkbox">')
+      checked.push(one)
+    }
+  }
+  assert_eq(checked.len(), 29)
+  assert_eq(wrong(checked, fn(e) => set), [])
+}
+
+// ================================================================ through the tree and back
+
+fn everywhere() -> List[Example]! {
+  var out: List[Example] = []
+  for path in ["commonmark/spec", "gfm/spec", "cmark/regression", "cmark/smart", "gfm/regression", "gfm/extensions"] {
+    for e in examples("testdata/{path}.txt") {
+      out.push(e)
+    }
+  }
+  out
+}
+
+fn sets() -> List[markdown.Options] {
+  [markdown.commonmark(), markdown.github(), markdown.everything()]
+}
+
+// A tree nobody changed gives the same HTML, written from the nodes.
+fn test_the_tree_holds_everything() -> ! {
+  var lost: List[String] = []
+  for e in everywhere() {
+    for set in sets() {
+      let doc = set.parse_trusted(mine(e.text))
+      let visitor = set.parse(e.text)
+      if doc.with_root(doc.root()).html() != doc.html() or visitor.map(fn(n) => n).html() != visitor.html() {
+        lost.push(e.name)
+      }
+    }
+  }
+  assert_eq(lost, [])
+}
+
+// Formatting changes how the text is written, not what it says; and what is
+// formatted stays as it is.
+fn test_formatting_keeps_the_meaning() -> ! {
+  var changed: List[String] = []
+  for e in everywhere() {
+    for set in sets() {
+      let tidy = set.format(e.text)
+      if set.html(tidy) != set.html(e.text) or set.format(tidy) != tidy {
+        changed.push(e.name)
+      }
+    }
+  }
+  assert_eq(changed, [])
+}
