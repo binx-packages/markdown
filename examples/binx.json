@@ -1,0 +1,6 @@
+{
+  "name": "markdown_examples",
+  "dependencies": {
+    "markdown": ".."
+  }
+}

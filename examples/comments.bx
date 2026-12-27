@@ -1,0 +1,61 @@
+/*
+  comments.bx: a café's page with its visitors' comments, written in
+  Markdown. Their HTML can't do harm, their links open in a new tab, and
+  the code they paste is colored by a function of ours.
+
+    cd examples && binx run comments.bx    prints the page
+    binx run comments.bx -- serve          then open localhost:8080
+*/
+
+import http
+import markdown
+import os
+
+type Comment {
+  name: String
+  text: String
+}
+
+fn comments() -> List[Comment] {
+  [
+    Comment("Maude", "Le **meilleur** latte de Montréal, à deux pas du [marché](https://example.com/marche) :coffee:"),
+    Comment("Rémi", "Bonjour <script>alert('bonjour')</script> et [cliquez ici](javascript:alert(1))"),
+    Comment("Ana", "Pour calculer les taxes :\n\n```binx\nlet total = price * 1.14975\n```\n\n- [x] TPS\n- [x] TVQ"),
+  ]
+}
+
+// What a visitor's text may do here.
+fn settings() -> markdown.Options {
+  markdown.Options(emoji: true, away_rel: "nofollow noopener", away_target: "_blank")
+}
+
+// Our own way of showing code: the words of the language in bold.
+fn colored(code: markdown.Node) -> markdown.Node {
+  var words: List[String] = []
+  for word in code.text.split(" ") {
+    let safe = http.escape(word)
+    words.push(word == "let" ? "<b>" + safe + "</b>" : safe)
+  }
+  markdown.raw("<pre class=\"code\">" + words.join(" ") + "</pre>")
+}
+
+fn show(c: Comment) -> String {
+  let text = settings().parse(c.text).render(markdown.CodeBlock, colored)
+  "<article>\n<h2>" + http.escape(c.name) + "</h2>\n" + text.html() + "</article>\n"
+}
+
+fn page(_req: http.Request) -> http.Response {
+  var parts: List[String] = []
+  for c in comments() {
+    parts.push(show(c))
+  }
+  http.html("<!doctype html>\n<title>Café du Vieux-Port</title>\n" + parts.join("\n"))
+}
+
+fn main() -> ! {
+  if os.args().contains("serve") {
+    http.routes().get('/', page).serve(8080)
+  } else {
+    print(page(http.incoming("GET", "/")).body)
+  }
+}

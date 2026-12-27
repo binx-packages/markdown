@@ -1,0 +1,42 @@
+/*
+  compare.bx: the HTML of many random texts, next to comrak's. compare.sh
+  makes the texts and comrak's answers, and runs this.
+
+    binx run compare.bx -- <commonmark|github> <texts> <comrak's HTML> <how many to show>
+*/
+
+import fs
+import markdown
+import os
+
+// The texts come from make_texts.py.
+@trusted(html)
+fn ours(text: String) -> String {
+  text
+}
+
+// comrak writes a task's box in another way.
+fn same_boxes(html: String) -> String {
+  html
+    .replace("<input disabled=\"\" type=\"checkbox\">", "<input type=\"checkbox\" disabled=\"\" />")
+    .replace("<input checked=\"\" disabled=\"\" type=\"checkbox\">", "<input type=\"checkbox\" checked=\"\" disabled=\"\" />")
+}
+
+fn main() -> ! {
+  let args = os.args()
+  let set = args[0] == "commonmark" ? markdown.commonmark() : markdown.Options()
+  let texts = fs.read(args[1]).split("␞\n")
+  let wanted = fs.read(args[2]).split("␞\n")
+  let show = args[3].to_int() ?? 0
+  var other = 0
+  for k in 0..texts.len() {
+    let got = same_boxes(set.trusted_html(ours(texts[k])))
+    if got != wanted[k] {
+      other++
+      if other <= show {
+        print("==== the text\n{texts[k]}==== comrak\n{wanted[k]}==== markdown\n{got}")
+      }
+    }
+  }
+  print("{args[0]}: {texts.len()} texts, {other} with other HTML")
+}

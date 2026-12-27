@@ -1,0 +1,13 @@
+[package]
+name = "markdownbench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+comrak = { version = "=1.4.0", default-features = false }
+pulldown-cmark = "=0.13.6"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

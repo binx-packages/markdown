@@ -1,0 +1,39 @@
+/*
+  markdown_bench.bx: benchmarks (binx bench). The same work as Go's in
+  bench/go and Rust's in bench/rust, on the same texts: CommonMark's own
+  specification (205 KB, read from the disk each time), and a comment of one
+  line. bench/run.sh runs all of them, taking turns; README.md has the
+  numbers.
+*/
+
+import fs
+import markdown
+
+let COMMENT = "Bonjour **Montréal**, voici [un lien](https://montreal.ca) et du `code`."
+
+private fn spec() -> String {
+  fs.read("testdata/commonmark/spec.txt") catch ""
+}
+
+// Only CommonMark.
+fn bench_commonmark() -> Int {
+  markdown.commonmark().html(spec()).len()
+}
+
+// With GitHub's tables, task lists, strikethrough and addresses.
+fn bench_github() -> Int {
+  markdown.html(spec()).len()
+}
+
+// A tree, and the addresses of its links.
+fn bench_links_of_a_tree() -> Int {
+  var size = 0
+  for link in markdown.parse(spec()).links() {
+    size += link.url.len()
+  }
+  size
+}
+
+fn bench_comment() -> Int {
+  markdown.html(COMMENT).len()
+}
