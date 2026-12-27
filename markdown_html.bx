@@ -286,6 +286,7 @@ private fn hex(n: Int) -> Int {
 }
 
 // A character's bytes in UTF-8, the first one lowest.
+@noinline
 fn utf8(c: Int) -> Int {
   if c < 0x80 {
     c
@@ -298,6 +299,7 @@ fn utf8(c: Int) -> Int {
   }
 }
 
+@noinline
 private fn digits(n: Int) -> Int {
   var k = 1
   var m = n
@@ -308,6 +310,7 @@ private fn digits(n: Int) -> Int {
   k
 }
 
+@noinline
 private fn power(n: Int) -> Int {
   var x = 1
   for k in 0..n {
@@ -319,6 +322,7 @@ private fn power(n: Int) -> Int {
 // ================================================================ what's safe
 
 // A name as one number, small letters and capitals the same.
+@noinline
 fn name_number(s: String, from: Int, to: Int) -> Int {
   var h = 7
   for k in from..to {
@@ -330,6 +334,7 @@ fn name_number(s: String, from: Int, to: Int) -> Int {
 }
 
 // Is it in the list that starts at `list`?
+@noinline
 private fn listed(o: List[Int], list: Int, number: Int) -> Bool {
   if o[list] < 0 {
     return true
@@ -351,6 +356,7 @@ private fn listed(o: List[Int], list: Int, number: Int) -> Bool {
   A list of -1 names lets everything through, and an address that starts
   at -1 is one that was taken away before.
 */
+@noinline
 fn is_safe(s: String, from: Int, to: Int, written: Bool, o: List[Int], list: Int, names: String) -> Bool {
   if from < 0 or o[list] < 0 {
     return from >= 0
@@ -400,6 +406,7 @@ private fn is_away(s: String, from: Int, to: Int) -> Bool {
 
 // The tags that GitHub writes as text even where HTML is allowed: title,
 // textarea, style, xmp, iframe, noembed, noframes, script and plaintext.
+@noinline
 fn is_filtered(s: String, i: Int, end: Int) -> Bool {
   let from = i + 1 < end and s.byte(i + 1) == 47 ? i + 2 : i + 1
   var to = from
@@ -429,6 +436,7 @@ fn is_filtered(s: String, i: Int, end: Int) -> Bool {
   `{#id .class key=value key="a value"}`: the braces' text is read one part
   at a time, each up to the next space outside quotes.
 */
+@noinline
 fn part_end(s: String, i: Int, end: Int) -> Int {
   var k = i
   var quote = 0
@@ -449,6 +457,7 @@ fn part_end(s: String, i: Int, end: Int) -> Int {
 }
 
 // Where the next part starts that begins with `sign`, or `end`.
+@noinline
 fn next_part(s: String, i: Int, end: Int, sign: Int) -> Int {
   var k = skip(s, i, end)
   while k < end and s.byte(k) != sign {
@@ -458,6 +467,7 @@ fn next_part(s: String, i: Int, end: Int, sign: Int) -> Int {
 }
 
 // The `=` of a part `key=value`, or 0.
+@noinline
 fn part_equal(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k < end and (is_letter(s.byte(k)) or is_digit(s.byte(k)) or s.byte(k) == 45 or s.byte(k) == 95) {
@@ -471,6 +481,7 @@ let DATA = -5733705357328954656
 let ARIA = 7707492720190688037
 
 // May a visitor's text set this attribute?
+@noinline
 private fn is_allowed(s: String, from: Int, to: Int, o: List[Int]) -> Bool {
   if to - from > 5 and s.byte(from + 4) == 45 {
     // `data-...` and `aria-...`
@@ -481,6 +492,7 @@ private fn is_allowed(s: String, from: Int, to: Int, o: List[Int]) -> Bool {
 }
 
 // Where the first word of a code block's language ends.
+@noinline
 private fn word_end(s: String, from: Int, to: Int) -> Int {
   for k in from..to {
     if s.byte(k) == 32 or s.byte(k) == 9 {
@@ -491,6 +503,7 @@ private fn word_end(s: String, from: Int, to: Int) -> Int {
 }
 
 // Does the text between `i` and `end` start with that part of `t`?
+@noinline
 private fn starts_with(s: String, i: Int, end: Int, t: String, from: Int, to: Int) -> Bool {
   if end - i < to - from {
     return false

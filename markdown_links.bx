@@ -30,6 +30,7 @@ import markdown_flat.{
 
 // The `]` that ends the label whose `[` is at `i`, or 0. A label has at
 // most 999 characters, one of them not a space, and no `[`.
+@noinline
 fn label_end(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   var some_text = false
@@ -57,6 +58,7 @@ fn label_end(s: String, i: Int, end: Int) -> Int {
   without spaces whose parentheses match, at most `parens` inside each
   other. An empty one ends where it starts.
 */
+@noinline
 fn address_end(s: String, i: Int, end: Int, parens: Int) -> Int {
   var k = i
   if k < end and s.byte(k) == 60 {
@@ -106,6 +108,7 @@ fn bare_address(s: String, i: Int) -> Int {
 }
 
 // Where the title that starts at `i` ends, or 0: "text", 'text' or (text).
+@noinline
 fn title_end(s: String, i: Int, end: Int) -> Int {
   let quote = s.byte(i)
   if quote != 34 and quote != 39 and quote != 40 {
@@ -128,6 +131,7 @@ fn title_end(s: String, i: Int, end: Int) -> Int {
 
 // After spaces, one line break at most, and spaces again; and after the
 // `>` of as many quotes, for a text that still has them.
+@noinline
 fn skip_line(s: String, i: Int, end: Int, quotes: Int) -> Int {
   var k = skip(s, i, end)
   if k >= end or s.byte(k) != 10 {
@@ -146,6 +150,7 @@ fn skip_line(s: String, i: Int, end: Int, quotes: Int) -> Int {
 
 // The end of the definition that starts at `i`, after its line break, or 0
 // when it isn't one.
+@noinline
 private fn definition_end(s: String, i: Int, end: Int, quotes: Int) -> Int {
   let label = label_end(s, i, end)
   if label == 0 or label + 1 >= end or s.byte(label + 1) != 58 {
@@ -174,6 +179,7 @@ private fn definition_end(s: String, i: Int, end: Int, quotes: Int) -> Int {
 
 // Where the definitions a paragraph starts with end: past `end` when it has
 // nothing else.
+@noinline
 fn definitions_end(s: String, from: Int, end: Int, quotes: Int) -> Int {
   var k = from
   while k < end and s.byte(k) == 91 {
@@ -254,6 +260,7 @@ private fn mix(h: Int, c: Int) -> Int {
   for the same: `seed` is a new one for each text, so nobody can write two
   labels that meet, and by chance it takes some four billion labels.
 */
+@noinline
 fn label_number(s: String, from: Int, to: Int, seed: Int, fold: String) -> Int {
   var h = seed
   var i = from
@@ -405,6 +412,7 @@ fn definitions(s: String, b: List[Int], o: List[Int], more: List[Int], fold: Str
 
 // What a label stands for: 1 + its link, minus 1 - its footnote's block, or
 // 0 when nothing defines it.
+@noinline
 fn find_label(d: List[Int], number: Int) -> Int {
   let slots = d[d.len() - AT_SLOTS]
   let size = (d[d.len() - 1] - slots) / 2

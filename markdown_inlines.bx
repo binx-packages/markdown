@@ -178,6 +178,7 @@ private fn marks_can(s: String, i: Int, to: Int, from: Int, end: Int, punct: Str
   The text that a table has for the name between `from` and `to`: where it
   starts, or 0. The table is one `name value` a line, in order.
 */
+@noinline
 fn find_name(t: String, s: String, from: Int, to: Int) -> Int {
   var low = 0
   var high = t.len() - 1
@@ -211,6 +212,7 @@ fn find_name(t: String, s: String, from: Int, to: Int) -> Int {
 }
 
 // Where a name's text in a table ends.
+@noinline
 fn value_end(t: String, at: Int) -> Int {
   var k = at
   while t.byte(k) != 10 {
@@ -220,6 +222,7 @@ fn value_end(t: String, at: Int) -> Int {
 }
 
 // After the `;` of what looks like `&name;`, `&#8364;` or `&#x20AC;`, or 0.
+@noinline
 fn entity_end(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   if k < end and s.byte(k) == 35 {
@@ -244,6 +247,7 @@ fn entity_end(s: String, i: Int, end: Int) -> Int {
   What an entity stands for, `to` being after its `;`: a character's number,
   or minus where its text is in `names`; 0 for a name that doesn't exist.
 */
+@noinline
 fn entity(s: String, i: Int, to: Int, names: String) -> Int {
   if s.byte(i + 1) != 35 {
     if to - i == 9 and s.byte(i + 1) == 78 and s.byte(i + 4) == 76 and s.byte(i + 8) == 59 and is_newline(s, i) {
@@ -262,6 +266,7 @@ fn entity(s: String, i: Int, to: Int, names: String) -> Int {
 }
 
 // `&NewLine;`, whose text can't be in a table of lines.
+@noinline
 private fn is_newline(s: String, i: Int) -> Bool {
   (
     s.byte(i + 2) == 101
@@ -273,6 +278,7 @@ private fn is_newline(s: String, i: Int) -> Bool {
 }
 
 // `:name:`: after its second colon, or 0.
+@noinline
 private fn face_end(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   while k < end and (is_word(s.byte(k)) or s.byte(k) == 95 or s.byte(k) == 43 or s.byte(k) == 45) {
@@ -284,6 +290,7 @@ private fn face_end(s: String, i: Int, end: Int) -> Int {
 // ================================================================ addresses by themselves
 
 // `<https://montreal.ca>`: where its `>` is, or 0.
+@noinline
 private fn angle_address(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   while k < end and (is_word(s.byte(k)) or s.byte(k) == 43 or s.byte(k) == 45 or s.byte(k) == 46) {
@@ -306,6 +313,7 @@ private fn angle_address(s: String, i: Int, end: Int) -> Int {
 }
 
 // `<info@example.com>`: where its `>` is, or 0.
+@noinline
 private fn angle_mail(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   while k < end and s.byte(k) != 64 {
@@ -348,6 +356,7 @@ private fn mail_letter(b: Int) -> Bool {
   be in its last two parts, and it has a dot unless `short`. A very long one
   is taken as it is, as GitHub does, so that nothing is read again and again.
 */
+@noinline
 private fn domain_end(s: String, i: Int, end: Int, short: Bool, punct: String) -> Int {
   var dots = 0
   var before = 0
@@ -373,12 +382,14 @@ private fn domain_end(s: String, i: Int, end: Int, short: Bool, punct: String) -
 }
 
 // A domain may have letters of all alphabets, and emoji.
+@noinline
 private fn is_domain_letter(c: Int, punct: String) -> Bool {
   char_kind(c, punct) == 0 or c > 0x1F000 or (c >= 0x2600 and c < 0x27C0)
 }
 
 // Where an address ends that goes on until a space: without the dot or the
 // `)` that belong to the sentence around it.
+@noinline
 private fn address_stop(s: String, from: Int, i: Int, end: Int) -> Int {
   var k = i
   while k < end and s.byte(k) > 32 and s.byte(k) != 60 {
@@ -417,6 +428,7 @@ private fn address_stop(s: String, from: Int, i: Int, end: Int) -> Int {
 }
 
 // `www.` at `i`: where the address ends, or 0.
+@noinline
 private fn www_end(s: String, i: Int, from: Int, end: Int, punct: String) -> Int {
   if i + 4 >= end or s.byte(i + 1) != 119 or s.byte(i + 2) != 119 or s.byte(i + 3) != 46 {
     return 0
@@ -432,6 +444,7 @@ private fn www_end(s: String, i: Int, from: Int, end: Int, punct: String) -> Int
 }
 
 // `://` at `i`: where the `http`, `https` or `ftp` before it starts, or -1.
+@noinline
 private fn scheme_start(s: String, i: Int, from: Int, end: Int) -> Int {
   if i + 3 >= end or s.byte(i + 1) != 47 or s.byte(i + 2) != 47 {
     return -1
@@ -449,6 +462,7 @@ private fn scheme_start(s: String, i: Int, from: Int, end: Int) -> Int {
 }
 
 // An email's `@` at `i`: where the address starts, or -1.
+@noinline
 private fn mail_start(s: String, i: Int, from: Int) -> Int {
   var k = i
   while k > from {
@@ -462,6 +476,7 @@ private fn mail_start(s: String, i: Int, from: Int) -> Int {
 }
 
 // Where the email address ends whose `@` is at `i`, or 0.
+@noinline
 private fn mail_end(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   var dots = 0
@@ -479,6 +494,7 @@ private fn mail_end(s: String, i: Int, end: Int) -> Int {
 }
 
 // `mailto:` (1) or `xmpp:` (2) right before `i`, or 0.
+@noinline
 private fn mail_scheme(s: String, i: Int, from: Int) -> Int {
   var k = i - 1
   if k < from or s.byte(k) != 58 {
@@ -508,6 +524,7 @@ private fn next_special(s: String, o: List[Int], i: Int, end: Int) -> Int {
 
 // Raw HTML that isn't a tag: a comment (2), `<? ?>` (3), `<!X >` (4) or
 // CDATA (5), as HTML blocks are numbered; 0 for neither.
+@noinline
 private fn html_piece(s: String, i: Int, end: Int) -> Int {
   if i + 2 >= end {
     return 0
@@ -526,6 +543,7 @@ private fn html_piece(s: String, i: Int, end: Int) -> Int {
 }
 
 // Where that piece of HTML ends, or 0.
+@noinline
 private fn html_piece_end(s: String, i: Int, end: Int, kind: Int) -> Int {
   let from = i + (kind == 5 ? 9 : 2)
   for k in from..end {
@@ -549,6 +567,7 @@ private fn html_piece_end(s: String, i: Int, end: Int, kind: Int) -> Int {
 
 // The `$` that ends a formula in a sentence, or 0: it has no space before
 // it and no digit after it, so `$5 and $6` isn't one.
+@noinline
 private fn math_end(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k < end {
@@ -561,6 +580,7 @@ private fn math_end(s: String, i: Int, end: Int) -> Int {
   0
 }
 
+@noinline
 private fn wide_math_end(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k + 1 < end {
@@ -573,6 +593,7 @@ private fn wide_math_end(s: String, i: Int, end: Int) -> Int {
 }
 
 // `{.button title="Go"}` right after a link: its end, or `i` for none.
+@noinline
 fn braces_end(s: String, i: Int, end: Int) -> Int {
   if i + 2 >= end or s.byte(i) != 123 or is_space(s.byte(i + 1)) {
     return i
@@ -590,6 +611,7 @@ fn braces_end(s: String, i: Int, end: Int) -> Int {
 }
 
 // `[[page|words]]`: where its first `]` is, or 0.
+@noinline
 private fn wiki_end(s: String, i: Int, end: Int) -> Int {
   for k in i + 2..end - 1 {
     let b = s.byte(k)
@@ -605,6 +627,7 @@ private fn wiki_end(s: String, i: Int, end: Int) -> Int {
 
 // `[^name]` at `i`: its footnote's block, -2 when there's none with that
 // name, or -1 when it's something else.
+@noinline
 private fn note_at(s: String, d: List[Int], o: List[Int], fold: String, i: Int, end: Int) -> Int {
   if i + 1 >= end or s.byte(i + 1) != 94 {
     return -1

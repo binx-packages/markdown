@@ -7,6 +7,10 @@
   BinX builds it, and the small functions it asks, like a number-crunching
   loop: that is why it's one long function and not a type with methods.
 
+  `@noinline` above a small function says it's asked only now and then: a
+  copy of it inside every loop would make a program with this package take
+  twice as long to build, and no faster.
+
   Contents:
     - a place in a line
     - what a line starts with
@@ -148,6 +152,7 @@ private fn jump(s: String, p: Int, to: Int, more: Int) -> Int {
 // ================================================================ what a line starts with
 
 // `***`, `- - -`: three or more of one character, and nothing else.
+@noinline
 fn is_rule(s: String, i: Int, end: Int) -> Bool {
   let c = s.byte(i)
   var n = 0
@@ -163,6 +168,7 @@ fn is_rule(s: String, i: Int, end: Int) -> Bool {
 }
 
 // `## `: how many, or 0.
+@noinline
 private fn hashes(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k < end and s.byte(k) == 35 {
@@ -176,6 +182,7 @@ private fn hashes(s: String, i: Int, end: Int) -> Int {
 }
 
 // Where a heading's text ends, without the `##` that may close it.
+@noinline
 private fn heading_end(s: String, from: Int, end: Int) -> Int {
   let last = trim_end(s, from, end)
   var k = last
@@ -192,6 +199,7 @@ private fn heading_end(s: String, from: Int, end: Int) -> Int {
 }
 
 // The line under a heading: 1 for `===`, 2 for `---`, or 0.
+@noinline
 private fn underline(s: String, i: Int, end: Int) -> Int {
   let c = s.byte(i)
   var k = i
@@ -215,6 +223,7 @@ fn run(s: String, i: Int, end: Int) -> Int {
 }
 
 // A code block's opening fence: how long it is, or 0.
+@noinline
 private fn fence(s: String, i: Int, end: Int) -> Int {
   let n = run(s, i, end)
   if n < 3 {
@@ -237,6 +246,7 @@ private fn fence(s: String, i: Int, end: Int) -> Int {
 
   A list that would cut a paragraph starts at 1 and isn't empty.
 */
+@noinline
 private fn marker(s: String, i: Int, end: Int, cuts: Bool) -> Int {
   let b = s.byte(i)
   var k = i
@@ -268,6 +278,7 @@ private fn marker(s: String, i: Int, end: Int, cuts: Bool) -> Int {
 }
 
 // `[^name]:` starts a footnote: where the colon is, or 0.
+@noinline
 private fn note_label(s: String, i: Int, end: Int) -> Int {
   if i + 4 > end or s.byte(i + 1) != 94 {
     return 0
@@ -285,6 +296,7 @@ private fn note_label(s: String, i: Int, end: Int) -> Int {
 }
 
 // `[!NOTE]`: 1 note, 2 tip, 3 important, 4 warning, 5 caution, or 0.
+@noinline
 private fn alert(s: String, i: Int, end: Int) -> Int {
   if i + 6 > end or s.byte(i) != 91 or s.byte(i + 1) != 33 {
     return 0
@@ -347,6 +359,7 @@ fn is_space(b: Int) -> Bool {
 }
 
 // Where a tag's name ends: letters, digits and `-`.
+@noinline
 private fn name_end(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k < end and (is_letter(s.byte(k)) or is_digit(s.byte(k)) or s.byte(k) == 45) {
@@ -357,6 +370,7 @@ private fn name_end(s: String, i: Int, end: Int) -> Int {
 
 // A tag's name as a number, six bits a character; 0 for a longer one than
 // any that matters, or with a `-`.
+@noinline
 fn tag_name(s: String, from: Int, to: Int) -> Int {
   if to - from > 10 {
     return 0
@@ -373,6 +387,7 @@ fn tag_name(s: String, from: Int, to: Int) -> Int {
 }
 
 // After the spaces and line breaks from `i`.
+@noinline
 private fn skip_spaces(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k < end and is_space(s.byte(k)) {
@@ -382,6 +397,7 @@ private fn skip_spaces(s: String, i: Int, end: Int) -> Int {
 }
 
 // The end of the tag `<a href="x">` or `</a>` that starts at `i`, or 0.
+@noinline
 fn tag_end(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   let closing = k < end and s.byte(k) == 47
@@ -422,6 +438,7 @@ fn tag_end(s: String, i: Int, end: Int) -> Int {
 }
 
 // The end of `name`, `name=value`, `name='value'` or `name="value"`, or 0.
+@noinline
 private fn attribute_end(s: String, i: Int, end: Int) -> Int {
   var k = i + 1
   while k < end and attribute_letter(s.byte(k)) {
@@ -464,6 +481,7 @@ private fn unquoted(b: Int) -> Bool {
   The kind of HTML block that starts at `i`, 1 to 7 as the specification
   numbers them, or 0. The last kind can't cut a paragraph.
 */
+@noinline
 private fn html_kind(s: String, i: Int, end: Int, tags: List[Int], cuts: Bool) -> Int {
   if i + 1 >= end {
     return 0
@@ -508,6 +526,7 @@ private fn html_kind(s: String, i: Int, end: Int, tags: List[Int], cuts: Bool) -
 }
 
 // `<![CDATA[`
+@noinline
 fn is_cdata(s: String, i: Int, end: Int) -> Bool {
   if i + 9 > end or s.byte(i + 2) != 91 or s.byte(i + 8) != 91 {
     return false
@@ -522,6 +541,7 @@ fn is_cdata(s: String, i: Int, end: Int) -> Bool {
 }
 
 // Does the line from `i` have what ends an HTML block of this kind?
+@noinline
 private fn html_ends(s: String, i: Int, end: Int, kind: Int) -> Bool {
   for k in i..end {
     let b = s.byte(k)
@@ -555,6 +575,7 @@ private fn html_ends(s: String, i: Int, end: Int, kind: Int) -> Bool {
 
 // Where the cell that starts at `i` ends: the next `|` without a `\`
 // before it, or the line's end.
+@noinline
 private fn cell_end(s: String, i: Int, end: Int) -> Int {
   var k = i
   while k < end and s.byte(k) != 124 {
@@ -564,11 +585,13 @@ private fn cell_end(s: String, i: Int, end: Int) -> Int {
 }
 
 // After the `|` that a row may start with.
+@noinline
 private fn row_start(s: String, i: Int, end: Int) -> Int {
   i < end and s.byte(i) == 124 ? skip(s, i + 1, end) : i
 }
 
 // How many cells a row has.
+@noinline
 private fn count_cells(s: String, i: Int, end: Int) -> Int {
   var k = row_start(s, i, end)
   var n = 0
@@ -584,6 +607,7 @@ private fn count_cells(s: String, i: Int, end: Int) -> Int {
   it's something else. With `column`, that one's alignment: 1 left, 2 center,
   3 right, 0 none.
 */
+@noinline
 private fn columns(s: String, i: Int, end: Int, column: Int) -> Int {
   var k = row_start(s, i, end)
   var n = 0
@@ -623,6 +647,7 @@ private fn after_quote(s: String, p: Int, j: Int, end: Int) -> Int {
   to it, 1 to 4 of them, or 1 when the text starts with a code block or on
   the next line.
 */
+@noinline
 private fn after_marker(s: String, p: Int, j: Int, width: Int, end: Int) -> Int {
   let q = jump(s, p, j, width)
   let text = skip(s, j + width, end)
@@ -634,6 +659,7 @@ private fn after_marker(s: String, p: Int, j: Int, width: Int, end: Int) -> Int 
 }
 
 // How many columns a marker and those spaces take.
+@noinline
 private fn marker_columns(s: String, p: Int, j: Int, width: Int, end: Int) -> Int {
   let text = skip(s, j + width, end)
   let n = text == end ? 1 : space(s, jump(s, p, j, width), text)
@@ -641,6 +667,7 @@ private fn marker_columns(s: String, p: Int, j: Int, width: Int, end: Int) -> In
 }
 
 // `[ ] ` or `[x] ` before some text: 1 for an empty box, 2 for a ticked one.
+@noinline
 private fn box(s: String, i: Int, end: Int) -> Int {
   if i + 4 >= end or s.byte(i) != 91 or s.byte(i + 2) != 93 {
     return 0
