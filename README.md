@@ -555,7 +555,7 @@ With [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) 0.13.6, 
 | Drawn tables, `>>>` quotes, inline footnotes | yes | no | yes | no | inline footnotes |
 | Directives | yes | no | yes | other | no |
 | Title block, Markdown inside HTML | yes | no | no | no | yes |
-| Chinese and Japanese | line breaks and marks | no | marks | line breaks | no |
+| Chinese and Japanese | line breaks and marks | no | marks | line breaks; marks: other | no |
 | XML output | yes | no | yes | no | no |
 
 ## Speed
