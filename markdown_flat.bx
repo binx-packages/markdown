@@ -1,0 +1,189 @@
+/*
+  markdown_flat.bx: how a document is kept while it's read and written. An
+  inner part of the markdown package: use `import markdown`.
+
+  A text goes through four steps, and each gives plain lists of numbers
+  that point into the text, which costs far less than a value per word:
+
+    markdown_blocks   the text's lines -> blocks (paragraphs, lists...)
+    markdown_links    `[label]: address` lines -> a table of labels
+    markdown_inlines  each block's text -> pieces (words, bold, links...)
+    markdown_html     blocks and pieces -> HTML
+
+  Contents:
+    - blocks
+    - pieces
+    - settings as numbers
+*/
+
+// ================================================================ blocks
+
+/*
+  A block is WIDTH numbers, in the order of the text. A block's number is
+  where its part starts.
+
+    KIND   what it is
+    START  where its text starts; for CODE, HTML and MATH, its first line in
+           the list of lines
+    END    where its text ends (the same)
+    LAST   the block after everything inside it
+    A..D   what the kind needs:
+             LIST     its marker, its first number, how many
+                      empty lines make it loose
+             ITEM     how far its text is indented, 0/1/2 for no box, an
+                      empty one, a ticked one
+             NOTE     its indent, its label's start and end
+             ALERT    1 to 5, its title's start and end
+             DD       its indent, -, the same as LIST
+             PARA     -, -, -, 1 + the list that it makes loose, or 0
+             HEADING  its level, 1 when it's underlined
+             CODE     its language's start and end, its fence's character
+                      and length
+             HTML     1 to 7, as the specification numbers them
+             TABLE    how many columns; START is their alignments in lines
+             ROW      1 for the header, how many cells it has
+             CELL     0 to 3: none, left, center, right; 1 in the header
+*/
+let KIND = 0
+let START = 1
+let END = 2
+let LAST = 3
+let A = 4
+let B = 5
+let C = 6
+let D = 7
+let WIDTH = 8
+
+let GONE = 0
+
+// Blocks that hold others.
+let QUOTE = 1
+let LIST = 2
+let ITEM = 3
+let NOTE = 4
+let ALERT = 5
+let DL = 6
+let DD = 7
+
+// Blocks that hold text.
+let PARA = 10
+let HEADING = 11
+let CODE = 12
+let HTML = 13
+let RULE = 14
+let TABLE = 15
+let ROW = 16
+let CELL = 17
+let DT = 18
+let MATH = 19
+let SAFE = 20
+
+/*
+  After the blocks, the same list holds what they point to, and at its very
+  end where each part starts, FOOT numbers from the end:
+
+    lines    start, end, spaces to put before it (LINE numbers each)
+    blanks   start, end of each `>` inside a paragraph's text (2 each)
+*/
+let LINE = 3
+let FOOT = 3
+let AT_LINES = 3
+let AT_BLANKS = 2
+let AT_END = 1
+
+// ================================================================ pieces
+
+/*
+  A piece is PIECE numbers: what it is, and two that say more, mostly where
+  its text starts and ends. The pieces of a block end with STOP.
+*/
+let PIECE = 3
+
+let NOTHING = 0
+let STOP = 1
+let TEXT = 2
+let DIRTY = 3        // text with a character that HTML writes otherwise
+let SOFT = 4
+let HARD = 5
+let CODED = 6
+let TAG = 7          // raw HTML
+let CHAR = 8         // a character by its number
+let NAMED = 9        // where a table of names has it
+let FACE = 10        // the same, in the table of emoji
+let LINK = 11        // its number in the list of links
+let LINK_END = 12
+let IMAGE = 13
+let IMAGE_END = 14
+let AUTO = 15        // an address by itself
+let MAIL = 16        // the same, of a person: it goes after `mailto:`
+let WWW = 17         // one that starts with `www.`
+let NOTE_REF = 18    // a footnote's block, and how many before it are the same
+let MATHS = 19
+let MATHS_WIDE = 20  // between two `$$`
+let QUOTED = 21      // a quote mark, 0 to 3: “ ” ‘ ’
+let EM = 22          // from here, what starts and what ends, one after the other
+let EM_END = 23
+let STRONG = 24
+let STRONG_END = 25
+let DEL = 26
+let DEL_END = 27
+let SUB = 28
+let SUB_END = 29
+let SUP = 30
+let SUP_END = 31
+let MARK = 32
+let MARK_END = 33
+let INS = 34
+let INS_END = 35
+let UNDER = 36
+let UNDER_END = 37
+let SPOIL = 38
+let SPOIL_END = 39
+let SAFE_TAG = 40    // HTML that the program wrote
+
+// A link: address start, end, title start, end, attributes start, end.
+let REF = 6
+
+// ================================================================ settings as numbers
+
+// The settings follow the table of what to do at each byte (AT_...), which
+// takes the first 256 places.
+
+let O_TABLES = 256
+let O_STRIKE = 257
+let O_TASKS = 258
+let O_AUTOLINKS = 259
+let O_NOTES = 260
+let O_DEFINITIONS = 261
+let O_ALERTS = 262
+let O_SMART = 263
+let O_ATTRIBUTES = 264
+let O_MATH = 265
+let O_EMOJI = 266
+let O_SUP = 267
+let O_SUB = 268
+let O_MARK = 269
+let O_INS = 270
+let O_UNDER = 271
+let O_SPOIL = 272
+let O_WIKI = 273
+let O_DEPTH = 274
+let O_CELLS = 275
+let O_GROWTH = 276
+let O_RAW = 277       // 0 escaped, 1 left out, 2 as it is, 3 as it is but for GitHub's list
+let O_HARD = 278
+let O_XHTML = 279
+let O_PARENS = 280
+let O_SEED = 281
+
+// Where a list of numbers starts further on: how many, then each.
+let O_SCHEMES = 282
+let O_IMAGES = 283
+let O_NAMES = 284
+let O_IDS = 285
+
+let O_INLINE = 286   // only what goes inside a paragraph
+let O_ANCHORS = 287
+
+// Where each word of markdown_words starts, and where the last one ends.
+let O_WORDS = 288

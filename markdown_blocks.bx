@@ -1,0 +1,1192 @@
+/*
+  markdown_blocks.bx: a text's lines into blocks, as CommonMark's
+  specification says in its appendix. An inner part of the markdown package:
+  use `import markdown`.
+
+  `blocks` goes through the lines once. It only calculates with numbers, so
+  BinX builds it, and the small functions it asks, like a number-crunching
+  loop: that is why it's one long function and not a type with methods.
+
+  Contents:
+    - a place in a line
+    - what a line starts with
+    - tables
+    - blocks: one line after the other
+*/
+
+import markdown_links.{definitions_end}
+import markdown_flat.{
+  A,
+  ALERT,
+  B,
+  C,
+  CELL,
+  CODE,
+  D,
+  DD,
+  DL,
+  DT,
+  END,
+  HEADING,
+  HTML,
+  ITEM,
+  KIND,
+  LAST,
+  LIST,
+  MATH,
+  NOTE,
+  O_ALERTS,
+  O_CELLS,
+  O_DEFINITIONS,
+  O_DEPTH,
+  O_MATH,
+  O_NOTES,
+  O_TABLES,
+  O_TASKS,
+  PARA,
+  QUOTE,
+  ROW,
+  RULE,
+  START,
+  TABLE,
+  WIDTH,
+}
+
+// ================================================================ a place in a line
+
+/*
+  A tab goes on to the next multiple of 4 columns, and a block's margin can
+  end in the middle of one. So a place is three things in one number: the
+  byte, its column modulo 4, and how many columns of a tab before it are
+  still to be read:
+
+    byte * 16 + column * 4 + rest
+*/
+
+// The end of the line that `i` is in. Every text ends with a line break.
+// The processor looks at 16 bytes in a few steps, so a long line goes fast.
+fn line_end(s: String, i: Int, n: Int) -> Int {
+  var from = i
+  while from + 16 <= n {
+    var found = 0
+    for j in 0..16 {
+      found |= s.byte(from + j) == 10 ? 1 : 0
+    }
+    if found != 0 {
+      break
+    }
+    from += 16
+  }
+  for k in from..n {
+    if s.byte(k) == 10 {
+      return k
+    }
+  }
+  n
+}
+
+// The first byte from `i` that isn't a space or a tab.
+fn skip(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end and (s.byte(k) == 32 or s.byte(k) == 9) {
+    k++
+  }
+  k
+}
+
+// Where the text before `end` really ends, without spaces and tabs.
+fn trim_end(s: String, from: Int, end: Int) -> Int {
+  var k = end
+  while k > from and (s.byte(k - 1) == 32 or s.byte(k - 1) == 9) {
+    k--
+  }
+  k
+}
+
+// How many columns of space there are from the place `p` to the byte `to`.
+private fn space(s: String, p: Int, to: Int) -> Int {
+  var column = (p >> 2) & 3
+  var n = p & 3
+  for i in p >> 4..to {
+    let w = s.byte(i) == 9 ? 4 - column : 1
+    n += w
+    column = (column + w) & 3
+  }
+  n
+}
+
+// The place `columns` columns further, through spaces and tabs.
+private fn eat(s: String, p: Int, columns: Int, end: Int) -> Int {
+  var i = p >> 4
+  var column = (p >> 2) & 3
+  var rest = p & 3
+  var k = columns
+  if rest >= k {
+    return p - k
+  }
+  k -= rest
+  rest = 0
+  while k > 0 and i < end {
+    let w = s.byte(i) == 9 ? 4 - column : 1
+    column = (column + w) & 3
+    if w > k {
+      rest = w - k
+    }
+    k -= w
+    i++
+  }
+  i * 16 + column * 4 + rest
+}
+
+// The place of the byte `to`, after the spaces from `p`, and `more` bytes
+// that aren't spaces.
+private fn jump(s: String, p: Int, to: Int, more: Int) -> Int {
+  let column = (((p >> 2) & 3) - (p & 3) + space(s, p, to) + more) & 3
+  (to + more) * 16 + column * 4
+}
+
+// ================================================================ what a line starts with
+
+// `***`, `- - -`: three or more of one character, and nothing else.
+fn is_rule(s: String, i: Int, end: Int) -> Bool {
+  let c = s.byte(i)
+  var n = 0
+  for k in i..end {
+    let b = s.byte(k)
+    if b == c {
+      n++
+    } else if b != 32 and b != 9 {
+      return false
+    }
+  }
+  n >= 3
+}
+
+// `## `: how many, or 0.
+private fn hashes(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end and s.byte(k) == 35 {
+    k++
+  }
+  if k - i <= 6 and (k == end or s.byte(k) == 32 or s.byte(k) == 9) {
+    k - i
+  } else {
+    0
+  }
+}
+
+// Where a heading's text ends, without the `##` that may close it.
+private fn heading_end(s: String, from: Int, end: Int) -> Int {
+  let last = trim_end(s, from, end)
+  var k = last
+  while k > from and s.byte(k - 1) == 35 {
+    k--
+  }
+  if k == from {
+    return from
+  }
+  if k < last and (s.byte(k - 1) == 32 or s.byte(k - 1) == 9) {
+    return trim_end(s, from, k)
+  }
+  last
+}
+
+// The line under a heading: 1 for `===`, 2 for `---`, or 0.
+private fn underline(s: String, i: Int, end: Int) -> Int {
+  let c = s.byte(i)
+  var k = i
+  while k < end and s.byte(k) == c {
+    k++
+  }
+  if skip(s, k, end) != end {
+    return 0
+  }
+  c == 61 ? 1 : 2
+}
+
+// How many of the character at `i` come one after the other.
+fn run(s: String, i: Int, end: Int) -> Int {
+  let c = s.byte(i)
+  var k = i
+  while k < end and s.byte(k) == c {
+    k++
+  }
+  k - i
+}
+
+// A code block's opening fence: how long it is, or 0.
+private fn fence(s: String, i: Int, end: Int) -> Int {
+  let n = run(s, i, end)
+  if n < 3 {
+    return 0
+  }
+  if s.byte(i) == 96 {
+    for k in i + n..end {
+      if s.byte(k) == 96 {
+        return 0
+      }
+    }
+  }
+  n
+}
+
+/*
+  A list item's marker: `-`, `+`, `*`, `1.` or `1)`. 0 for none, or
+
+    number * 65536 + character * 256 + how many bytes
+
+  A list that would cut a paragraph starts at 1 and isn't empty.
+*/
+private fn marker(s: String, i: Int, end: Int, cuts: Bool) -> Int {
+  let b = s.byte(i)
+  var k = i
+  var number = 0
+  var kind = b
+  if b == 42 or b == 43 or b == 45 {
+    k++
+  } else {
+    while k < end and k - i < 9 and s.byte(k) >= 48 and s.byte(k) <= 57 {
+      number = number * 10 + s.byte(k) - 48
+      k++
+    }
+    if k == i or k == end or (s.byte(k) != 46 and s.byte(k) != 41) {
+      return 0
+    }
+    kind = s.byte(k)
+    k++
+    if cuts and number != 1 {
+      return 0
+    }
+  }
+  if k < end and s.byte(k) != 32 and s.byte(k) != 9 {
+    return 0
+  }
+  if cuts and skip(s, k, end) == end {
+    return 0
+  }
+  number * 65536 + kind * 256 + k - i
+}
+
+// `[^name]:` starts a footnote: where the colon is, or 0.
+private fn note_label(s: String, i: Int, end: Int) -> Int {
+  if i + 4 > end or s.byte(i + 1) != 94 {
+    return 0
+  }
+  for k in i + 2..end - 1 {
+    let b = s.byte(k)
+    if b == 93 {
+      return k > i + 2 and s.byte(k + 1) == 58 ? k + 1 : 0
+    }
+    if b == 91 or b == 32 or b == 9 {
+      return 0
+    }
+  }
+  0
+}
+
+// `[!NOTE]`: 1 note, 2 tip, 3 important, 4 warning, 5 caution, or 0.
+private fn alert(s: String, i: Int, end: Int) -> Int {
+  if i + 6 > end or s.byte(i) != 91 or s.byte(i + 1) != 33 {
+    return 0
+  }
+  // Each letter is five bits of one number.
+  var name = 0
+  var k = i + 2
+  while k < end and is_letter(s.byte(k)) and k - i < 12 {
+    name = name * 32 + (s.byte(k) & 31)
+    k++
+  }
+  if k == end or s.byte(k) != 93 {
+    return 0
+  }
+  match name {
+    474757 -> 1                 // note
+    20784 -> 2                  // tip
+    10359983965652 -> 3         // important
+    24748959175 -> 4            // warning
+    3277465070 -> 5             // caution
+    _ -> 0
+  }
+}
+
+fn is_letter(b: Int) -> Bool {
+  (b | 32) >= 97 and (b | 32) <= 122
+}
+
+fn is_digit(b: Int) -> Bool {
+  b >= 48 and b <= 57
+}
+
+// ================================================================ HTML
+
+/*
+  The names of HTML's tags that start a block, as numbers (`tag_name`), so
+  that looking one up reads no text. `blocks_test.bx` has them as words.
+*/
+let BLOCK_TAGS: List[Int] = [
+  16, 260, 268, 276, 530, 540,
+  541, 542, 543, 544, 545, 777,
+  972, 1284, 1288, 1298, 1356, 13260,
+  16978, 16982, 57430, 529605, 586009, 1635469,
+  2117700, 2179916, 3183499, 3412558, 3429269, 21795077,
+  105386821, 268771405, 335815429, 336130329, 337179604, 337662020,
+  337986309, 340267211, 3308863826, 4446274503, 6595368069, 6698123602,
+  8674099538, 9769063237, 12970644356, 16379843534, 20485316808, 73086293203,
+  88384746245, 207505888206, 280582460179, 1311094379470, 1328440153241, 8885299114900,
+  14237938808144, 27012325519700, 27626522882388, 57533589176653, 62610188063059, 67091806352720,
+  39472685697529093, 110650659678753742,
+]
+
+let SCRIPT = 20456182804
+let PRE = 66693
+let STYLE = 324113157
+let TEXTAREA = 88330633290049
+
+fn is_space(b: Int) -> Bool {
+  b == 32 or b == 9 or b == 10
+}
+
+// Where a tag's name ends: letters, digits and `-`.
+private fn name_end(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end and (is_letter(s.byte(k)) or is_digit(s.byte(k)) or s.byte(k) == 45) {
+    k++
+  }
+  k
+}
+
+// A tag's name as a number, six bits a character; 0 for a longer one than
+// any that matters, or with a `-`.
+fn tag_name(s: String, from: Int, to: Int) -> Int {
+  if to - from > 10 {
+    return 0
+  }
+  var n = 0
+  for k in from..to {
+    let b = s.byte(k)
+    if b == 45 {
+      return 0
+    }
+    n = n * 64 + (b < 58 ? b - 21 : (b | 32) - 96)
+  }
+  n
+}
+
+// After the spaces and line breaks from `i`.
+private fn skip_spaces(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end and is_space(s.byte(k)) {
+    k++
+  }
+  k
+}
+
+// The end of the tag `<a href="x">` or `</a>` that starts at `i`, or 0.
+fn tag_end(s: String, i: Int, end: Int) -> Int {
+  var k = i + 1
+  let closing = k < end and s.byte(k) == 47
+  if closing {
+    k++
+  }
+  if k >= end or not is_letter(s.byte(k)) {
+    return 0
+  }
+  k = name_end(s, k, end)
+  if closing {
+    k = skip_spaces(s, k, end)
+    return k < end and s.byte(k) == 62 ? k + 1 : 0
+  }
+
+  while true {
+    let at = skip_spaces(s, k, end)
+    if at >= end {
+      return 0
+    }
+    let b = s.byte(at)
+    if b == 62 {
+      return at + 1
+    }
+    if b == 47 {
+      return at + 1 < end and s.byte(at + 1) == 62 ? at + 2 : 0
+    }
+
+    // An attribute has a space before it.
+    if at == k or not (is_letter(b) or b == 95 or b == 58) {
+      return 0
+    }
+    k = attribute_end(s, at, end)
+    if k == 0 {
+      return 0
+    }
+  }
+}
+
+// The end of `name`, `name=value`, `name='value'` or `name="value"`, or 0.
+private fn attribute_end(s: String, i: Int, end: Int) -> Int {
+  var k = i + 1
+  while k < end and attribute_letter(s.byte(k)) {
+    k++
+  }
+  let equal = skip_spaces(s, k, end)
+  if equal >= end or s.byte(equal) != 61 {
+    return k
+  }
+
+  k = skip_spaces(s, equal + 1, end)
+  if k >= end {
+    return 0
+  }
+  let quote = s.byte(k)
+  if quote == 34 or quote == 39 {
+    k++
+    while k < end and s.byte(k) != quote {
+      k++
+    }
+    return k < end ? k + 1 : 0
+  }
+
+  let from = k
+  while k < end and unquoted(s.byte(k)) {
+    k++
+  }
+  k > from ? k : 0
+}
+
+private fn attribute_letter(b: Int) -> Bool {
+  is_letter(b) or is_digit(b) or b == 95 or b == 58 or b == 46 or b == 45
+}
+
+private fn unquoted(b: Int) -> Bool {
+  b > 32 and b != 34 and b != 39 and b != 60 and b != 61 and b != 62 and b != 96
+}
+
+/*
+  The kind of HTML block that starts at `i`, 1 to 7 as the specification
+  numbers them, or 0. The last kind can't cut a paragraph.
+*/
+private fn html_kind(s: String, i: Int, end: Int, tags: List[Int], cuts: Bool) -> Int {
+  if i + 1 >= end {
+    return 0
+  }
+  let b = s.byte(i + 1)
+  if b == 63 {
+    return 3
+  }
+  if b == 33 {
+    if i + 3 < end and s.byte(i + 2) == 45 and s.byte(i + 3) == 45 {
+      return 2
+    }
+    if i + 2 < end and is_letter(s.byte(i + 2)) {
+      return 4
+    }
+    return is_cdata(s, i, end) ? 5 : 0
+  }
+
+  let from = b == 47 ? i + 2 : i + 1
+  if from >= end or not is_letter(s.byte(from)) {
+    return 0
+  }
+  let to = name_end(s, from, end)
+  let name = tag_name(s, from, to)
+  let alone = to == end or is_space(s.byte(to)) or s.byte(to) == 62
+  let raw = name == SCRIPT or name == PRE or name == STYLE or name == TEXTAREA
+  if raw and alone and b != 47 {
+    return 1
+  }
+  if alone or (s.byte(to) == 47 and to + 1 < end and s.byte(to + 1) == 62) {
+    for t in tags {
+      if t == name {
+        return 6
+      }
+    }
+  }
+  if cuts or (raw and b != 47) {
+    return 0
+  }
+  let close = tag_end(s, i, end)
+  close > 0 and skip(s, close, end) == end ? 7 : 0
+}
+
+// `<![CDATA[`
+fn is_cdata(s: String, i: Int, end: Int) -> Bool {
+  if i + 9 > end or s.byte(i + 2) != 91 or s.byte(i + 8) != 91 {
+    return false
+  }
+  (
+    s.byte(i + 3) == 67
+    and s.byte(i + 4) == 68
+    and s.byte(i + 5) == 65
+    and s.byte(i + 6) == 84
+    and s.byte(i + 7) == 65
+  )
+}
+
+// Does the line from `i` have what ends an HTML block of this kind?
+private fn html_ends(s: String, i: Int, end: Int, kind: Int) -> Bool {
+  for k in i..end {
+    let b = s.byte(k)
+    if kind == 1 {
+      if b == 60 and k + 1 < end and s.byte(k + 1) == 47 {
+        let to = name_end(s, k + 2, end)
+        let name = tag_name(s, k + 2, to)
+        if to < end and s.byte(to) == 62 and (name == SCRIPT or name == PRE or name == STYLE or name == TEXTAREA) {
+          return true
+        }
+      }
+    } else if b == 62 {
+      if kind == 4 {
+        return true
+      }
+      if kind == 3 {
+        if k > i and s.byte(k - 1) == 63 {
+          return true
+        }
+        continue
+      }
+      if k > i + 1 and s.byte(k - 1) == s.byte(k - 2) and s.byte(k - 1) == (kind == 2 ? 45 : 93) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+// ================================================================ tables
+
+// Where the cell that starts at `i` ends: the next `|` without a `\`
+// before it, or the line's end.
+private fn cell_end(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end and s.byte(k) != 124 {
+    k += s.byte(k) == 92 and k + 1 < end ? 2 : 1
+  }
+  k
+}
+
+// After the `|` that a row may start with.
+private fn row_start(s: String, i: Int, end: Int) -> Int {
+  i < end and s.byte(i) == 124 ? skip(s, i + 1, end) : i
+}
+
+// How many cells a row has.
+private fn count_cells(s: String, i: Int, end: Int) -> Int {
+  var k = row_start(s, i, end)
+  var n = 0
+  while k < end {
+    k = skip(s, cell_end(s, k, end) + 1, end)
+    n++
+  }
+  n
+}
+
+/*
+  The line under a table's header, `| --- | :-: |`: how many columns, 0 when
+  it's something else. With `column`, that one's alignment: 1 left, 2 center,
+  3 right, 0 none.
+*/
+private fn columns(s: String, i: Int, end: Int, column: Int) -> Int {
+  var k = row_start(s, i, end)
+  var n = 0
+  while k < end {
+    let left = s.byte(k) == 58
+    if left {
+      k++
+    }
+    if k == end or s.byte(k) != 45 {
+      return 0
+    }
+    k += run(s, k, end)
+    let right = k < end and s.byte(k) == 58
+    k = skip(s, right ? k + 1 : k, end)
+    if k < end and s.byte(k) != 124 {
+      return 0
+    }
+    if n == column {
+      return left and right ? 2 : left ? 1 : right ? 3 : 0
+    }
+    k = skip(s, k + 1, end)
+    n++
+  }
+  n
+}
+
+// ================================================================ blocks: one line after the other
+
+// After a `>` at `j`, with the one space that belongs to it.
+private fn after_quote(s: String, p: Int, j: Int, end: Int) -> Int {
+  let q = jump(s, p, j, 1)
+  j + 1 < end and is_space(s.byte(j + 1)) ? eat(s, q, 1, end) : q
+}
+
+/*
+  After a list item's marker of `width` bytes at `j`: the spaces that belong
+  to it, 1 to 4 of them, or 1 when the text starts with a code block or on
+  the next line.
+*/
+private fn after_marker(s: String, p: Int, j: Int, width: Int, end: Int) -> Int {
+  let q = jump(s, p, j, width)
+  let text = skip(s, j + width, end)
+  if text == end {
+    return end * 16
+  }
+  let n = space(s, q, text)
+  eat(s, q, n > 4 ? 1 : n, end)
+}
+
+// How many columns a marker and those spaces take.
+private fn marker_columns(s: String, p: Int, j: Int, width: Int, end: Int) -> Int {
+  let text = skip(s, j + width, end)
+  let n = text == end ? 1 : space(s, jump(s, p, j, width), text)
+  width + (n > 4 ? 1 : n)
+}
+
+// `[ ] ` or `[x] ` before some text: 1 for an empty box, 2 for a ticked one.
+private fn box(s: String, i: Int, end: Int) -> Int {
+  if i + 4 >= end or s.byte(i) != 91 or s.byte(i + 2) != 93 {
+    return 0
+  }
+  if not (s.byte(i + 3) == 32 or s.byte(i + 3) == 9) or skip(s, i + 3, end) == end {
+    return 0
+  }
+  let b = s.byte(i + 1)
+  b == 32 or b == 9 ? 1 : b | 32 == 120 ? 2 : 0
+}
+
+/*
+  The blocks of a text whose every line ends with "\n", as markdown_flat
+  describes them. `o` is the settings, `tags` is BLOCK_TAGS.
+*/
+fn blocks(s: String, o: List[Int], tags: List[Int]) -> List[Int] {
+  let n = s.len()
+  var nodes: List[Int] = []
+  var lines: List[Int] = []
+  var blanks: List[Int] = []
+
+  // The open blocks that hold others, from the outside in: `sp` of them.
+  var stack: List[Int] = []
+  var sp = 0
+
+  // The open block that holds text: its kind (0 for none) and which it is.
+  var leaf = 0
+  var cur = 0
+
+  // The lines of the last paragraph, start and end, and how deep it is.
+  var rows: List[Int] = []
+  var rn = 0
+  var para_sp = 0
+
+  // The last line was empty: inside how many quotes; -1 when it wasn't.
+  var gap = -1
+
+  // The last list of definitions that ended, and how deep it was.
+  var dl = -1
+  var dl_sp = 0
+
+  // Cells that rows left out, which the table fills.
+  var filled = 0
+
+  var at = 0
+  while at < n {
+    let end = line_end(s, at, n)
+    var p = at * 16
+    var quotes = 0
+
+    // ---- which open blocks this line belongs to: the first `m`
+
+    var ink = skip(s, at, end)
+    var m = 0
+    while m < sp {
+      let c = stack[m]
+      let kind = nodes[c + KIND]
+      if kind != LIST and kind != DL {
+        if p >> 4 > ink {
+          ink = skip(s, p >> 4, end)
+        }
+        let j = ink
+        if kind == QUOTE or kind == ALERT {
+          if j == end or s.byte(j) != 62 or space(s, p, j) > 3 {
+            break
+          }
+          p = after_quote(s, p, j, end)
+          quotes++
+        } else if j == end and nodes.len() == c + WIDTH {
+          break
+        } else if j - (p >> 4) >= nodes[c + A] or space(s, p, j) >= nodes[c + A] {
+          p = eat(s, p, nodes[c + A], end)
+        } else if j == end {
+          p = j * 16
+        } else {
+          break
+        }
+      }
+      m++
+    }
+    let whole = m == sp
+
+    // ---- a block that takes its lines as they are
+
+    // This line goes to it; this line is dealt with.
+    var take = false
+    var done = false
+
+    if leaf == CODE or leaf == MATH or leaf == HTML {
+      let j = skip(s, p >> 4, end)
+      let indent = space(s, p, j)
+      if not whole {
+        leaf = 0
+      } else if leaf == HTML {
+        take = nodes[cur + A] < 6 or j < end
+      } else if nodes[cur + D] == 0 {
+        take = indent >= 4 or j == end
+        p = take ? eat(s, p, 4, end) : p
+      } else if (
+        indent < 4
+        and j < end
+        and s.byte(j) == nodes[cur + C]
+        and run(s, j, end) >= nodes[cur + D] >> 2
+        and skip(s, j + run(s, j, end), end) == end
+      ) {
+        done = true
+        leaf = 0
+      } else {
+        let margin = nodes[cur + D] & 3
+        take = true
+        p = eat(s, p, indent < margin ? indent : margin, end)
+      }
+      if not take {
+        leaf = 0
+      }
+    }
+
+    // ---- new blocks
+
+    var opened = false
+    var blank = false
+
+    // A table's row on this line.
+    var row = -1
+    var row_end = 0
+    var head = 0
+
+    while not take and not done {
+      let j = skip(s, p >> 4, end)
+      if j == end {
+        blank = true
+        break
+      }
+      let indent = space(s, p, j)
+      let b = s.byte(j)
+
+      // It would cut a paragraph.
+      let cuts = leaf == PARA and whole and not opened
+
+      // Which block would hold a new one, and is there room for it?
+      let depth = opened ? sp : m
+      let top = depth > 0 ? stack[depth - 1] : -1
+      let top_kind = depth > 0 ? nodes[top + KIND] : 0
+      let room = depth < o[O_DEPTH]
+
+      var kind = 0
+      var from = 0
+      var to = 0
+      var va = 0
+      var vb = 0
+      var vc = 0
+      var vd = 0
+
+      if indent > 3 {
+        if leaf != PARA {
+          kind = CODE
+          take = true
+          p = eat(s, p, 4, end)
+        }
+      } else if is_letter(b) or b > 127 {
+        // Text, most of the time.
+      } else if b == 62 {
+        if room {
+          kind = QUOTE
+          p = after_quote(s, p, j, end)
+          if o[O_ALERTS] == 1 {
+            let k = skip(s, p >> 4, end)
+            va = alert(s, k, end)
+            if va > 0 {
+              kind = ALERT
+              vb = skip(s, name_end(s, k + 2, end) + 1, end)
+              vc = trim_end(s, vb, end)
+              p = end * 16
+            }
+          }
+        }
+      } else if b == 35 {
+        va = hashes(s, j, end)
+        if va > 0 {
+          kind = HEADING
+          from = skip(s, j + va, end)
+          to = heading_end(s, from, end)
+          done = true
+        }
+      } else if b == 96 or b == 126 {
+        let long = fence(s, j, end)
+        if long > 0 {
+          kind = CODE
+          va = skip(s, j + long, end)
+          vb = trim_end(s, va, end)
+          vc = b
+          vd = long * 4 + indent
+          done = true
+        }
+      } else if b == 60 {
+        va = html_kind(s, j, end, tags, leaf == PARA)
+        if va > 0 {
+          kind = HTML
+          take = true
+        }
+      } else if b == 36 {
+        if o[O_MATH] == 1 and run(s, j, end) == 2 and skip(s, j + 2, end) == end {
+          kind = MATH
+          vc = b
+          vd = 8 + indent
+          done = true
+        }
+      } else if (
+        cuts
+        and (b == 61 or b == 45)
+        and underline(s, j, end) > 0
+        and definitions_end(s, nodes[cur + START], nodes[cur + END], quotes) < nodes[cur + END]
+      ) {
+        // A paragraph that is only `[label]: address` has nothing to be a
+        // heading of.
+        nodes[cur + KIND] = HEADING
+        nodes[cur + A] = underline(s, j, end)
+        nodes[cur + B] = 1
+        nodes[cur + D] = 0
+        leaf = 0
+        done = true
+        break
+      } else if (b == 42 or b == 45 or b == 95) and is_rule(s, j, end) {
+        kind = RULE
+        from = j
+        to = j
+        done = true
+      } else if b == 91 {
+        let colon = o[O_NOTES] == 1 and room ? note_label(s, j, end) : 0
+        if colon > 0 {
+          kind = NOTE
+          va = 4
+          vb = j + 2
+          vc = colon - 1
+          p = skip(s, colon + 1, end) * 16
+        }
+      } else if b == 58 and o[O_DEFINITIONS] == 1 and room and (j + 1 == end or is_space(s.byte(j + 1))) {
+        // `: text` after a paragraph makes each of its lines a term.
+        let last = nodes.len() - WIDTH
+        let after = gap >= 0 and not opened and last >= 0 and cur == last and nodes[last] == PARA and para_sp == m
+        if cuts or after {
+          let term = cur
+          if dl >= 0 and dl_sp == m and nodes[dl + LAST] == term {
+            nodes[term + KIND] = DT
+            nodes[term + END] = rows[1]
+          } else {
+            nodes[term + KIND] = DL
+            dl = term
+          }
+          let known = dl == term ? 0 : 1
+          for r in known..rn {
+            let me = nodes.len()
+            nodes.push(DT)
+            nodes.push(rows[2 * r])
+            nodes.push(rows[2 * r + 1])
+            nodes.push(me + WIDTH)
+            nodes.push(0)
+            nodes.push(0)
+            nodes.push(0)
+            nodes.push(0)
+          }
+          if sp == stack.len() {
+            stack.push(dl)
+          } else {
+            stack[sp] = dl
+          }
+          sp++
+          leaf = 0
+          opened = true
+        }
+        if cuts or after or top_kind == DL {
+          kind = DD
+          va = indent + marker_columns(s, p, j, 1, end)
+          vc = gap >= 0 ? 1 : 0
+          p = after_marker(s, p, j, 1, end)
+        }
+      } else if is_digit(b) or b == 42 or b == 43 or b == 45 {
+        let found = marker(s, j, end, cuts)
+        if found > 0 and depth + 1 < o[O_DEPTH] {
+          let mark = (found >> 8) & 255
+          if top_kind == LIST and nodes[top + A] == mark {
+            kind = ITEM
+            va = indent + marker_columns(s, p, j, found & 255, end)
+            p = after_marker(s, p, j, found & 255, end)
+          } else {
+            kind = LIST
+            va = mark
+            vb = found >> 16
+          }
+        }
+      }
+
+      // The line under a table's first row.
+      if kind == 0 and cuts and indent < 4 and o[O_TABLES] == 1 and (b == 124 or b == 45 or b == 58) {
+        let wide = columns(s, j, end, -1)
+        let first = rows[2 * rn - 2]
+        if wide > 0 and count_cells(s, first, rows[2 * rn - 1]) == wide {
+          row = first
+          row_end = rows[2 * rn - 1]
+          head = 1
+          if rn > 1 {
+            // The lines before stay a paragraph.
+            nodes[cur + END] = rows[2 * rn - 3]
+            cur = nodes.len()
+            nodes.push(TABLE)
+            nodes.push(0)
+            nodes.push(0)
+            nodes.push(0)
+            nodes.push(0)
+            nodes.push(0)
+            nodes.push(0)
+            nodes.push(0)
+          }
+          nodes[cur + KIND] = TABLE
+          nodes[cur + START] = lines.len()
+          nodes[cur + A] = wide
+          for k in 0..wide {
+            lines.push(columns(s, j, end, k))
+          }
+          nodes[cur + END] = lines.len()
+          leaf = TABLE
+          break
+        }
+      }
+
+      // Text goes on with the paragraph before it, also when it lacks the
+      // `>` or the margin; or it's a row of the table before it.
+      if kind == 0 {
+        to = trim_end(s, j, end)
+        if leaf == PARA and not opened {
+          nodes[cur + END] = to
+          if quotes > 0 {
+            blanks.push(at)
+            blanks.push(j)
+          }
+          if 2 * rn == rows.len() {
+            rows.push(j)
+            rows.push(to)
+          } else {
+            rows[2 * rn] = j
+            rows[2 * rn + 1] = to
+          }
+          rn++
+          done = true
+          break
+        }
+        if leaf == TABLE and whole and not opened {
+          let missing = nodes[cur + A] - count_cells(s, j, end)
+          filled += missing > 0 ? missing : 0
+          if filled <= o[O_CELLS] {
+            row = j
+            row_end = end
+            break
+          }
+        }
+        kind = PARA
+        from = j
+        done = true
+      }
+
+      // ---- opening it: first, what this line doesn't belong to ends
+
+      let first = not opened
+      if first {
+        while sp > m {
+          sp--
+          nodes[stack[sp] + LAST] = nodes.len()
+          if nodes[stack[sp] + KIND] == DL {
+            dl = stack[sp]
+            dl_sp = sp
+          }
+        }
+        leaf = 0
+        opened = true
+      }
+      if sp > 0 {
+        let holder = nodes[stack[sp - 1] + KIND]
+        if (holder == LIST and kind != ITEM) or (holder == DL and kind != DD) {
+          sp--
+          nodes[stack[sp] + LAST] = nodes.len()
+          if holder == DL {
+            dl = stack[sp]
+            dl_sp = sp
+          }
+        }
+      }
+
+      // An empty line between two parts of a list makes it a loose one.
+      if first and gap == quotes and sp > 0 {
+        let holder = nodes[stack[sp - 1] + KIND]
+        if holder == LIST or holder == DD {
+          nodes[stack[sp - 1] + C] += 1
+        } else if holder == ITEM and not (
+          cur == stack[sp - 1] + WIDTH
+          and nodes[cur + KIND] == PARA
+          and s.byte(nodes[cur + START]) == 91
+          and definitions_end(s, nodes[cur + START], nodes[cur + END], quotes) >= nodes[cur + END]
+        ) {
+          // `[label]: address` lines aren't one of an item's parts.
+          nodes[stack[sp - 2] + C] += 1
+          if kind == PARA and b == 91 {
+            // If this one is only that, the list wasn't loose after all.
+            vd = stack[sp - 2] + 1
+          }
+        }
+      }
+
+      if kind == PARA {
+        // `- [x] done`
+        if o[O_TASKS] == 1 and b == 91 and sp > 0 and nodes.len() == stack[sp - 1] + WIDTH {
+          let ticked = box(s, from, end)
+          if ticked > 0 and nodes[stack[sp - 1] + KIND] == ITEM {
+            nodes[stack[sp - 1] + B] = ticked
+            from = skip(s, from + 3, end)
+          }
+        }
+        if rows.len() == 0 {
+          rows.push(from)
+          rows.push(to)
+        } else {
+          rows[0] = from
+          rows[1] = to
+        }
+        rn = 1
+        para_sp = sp
+      } else if kind == CODE or kind == HTML or kind == MATH {
+        from = lines.len()
+        to = from
+      }
+
+      cur = nodes.len()
+      nodes.push(kind)
+      nodes.push(from)
+      nodes.push(to)
+      nodes.push(cur + WIDTH)
+      nodes.push(va)
+      nodes.push(vb)
+      nodes.push(vc)
+      nodes.push(vd)
+
+      if kind < PARA {
+        if sp == stack.len() {
+          stack.push(cur)
+        } else {
+          stack[sp] = cur
+        }
+        sp++
+      } else if kind != HEADING and kind != RULE {
+        leaf = kind
+      }
+    }
+
+    // ---- what's left of the line
+
+    if take {
+      let i = p >> 4
+      let last = lines.len()
+      let empty = leaf == CODE and nodes[cur + D] == 0 and skip(s, i, end) == end
+
+      // Lines that follow each other in the text are one.
+      if not empty and p & 3 == 0 and last > nodes[cur + START] and nodes[cur + END] == last and lines[last - 2] == i {
+        lines[last - 2] = end + 1
+      } else {
+        lines.push(i)
+        lines.push(end + 1)
+        lines.push(p & 3)
+      }
+
+      // The empty lines after an indented code aren't part of it.
+      if not empty {
+        nodes[cur + END] = lines.len()
+      }
+      if leaf == HTML and nodes[cur + A] < 6 and html_ends(s, i, end, nodes[cur + A]) {
+        leaf = 0
+      }
+      blank = empty
+    }
+
+    if row >= 0 {
+      let me = nodes.len()
+      let wide = nodes[cur + A]
+      nodes.push(ROW)
+      nodes.push(row)
+      nodes.push(row_end)
+      nodes.push(0)
+      nodes.push(head)
+      nodes.push(0)
+      nodes.push(0)
+      nodes.push(0)
+
+      var k = row_start(s, row, row_end)
+      var cell = 0
+      while k < row_end and cell < wide {
+        let stop = cell_end(s, k, row_end)
+        let next = nodes.len() + WIDTH
+        nodes.push(CELL)
+        nodes.push(k)
+        nodes.push(trim_end(s, k, stop))
+        nodes.push(next)
+        nodes.push(lines[nodes[cur + START] + cell])
+        nodes.push(head)
+        nodes.push(0)
+        nodes.push(0)
+        k = skip(s, stop + 1, row_end)
+        cell++
+      }
+      nodes[me + LAST] = nodes.len()
+      nodes[me + B] = cell
+      nodes[cur + LAST] = nodes.len()
+    }
+
+    if blank and not take {
+      if not opened {
+        while sp > m {
+          sp--
+          nodes[stack[sp] + LAST] = nodes.len()
+          if nodes[stack[sp] + KIND] == DL {
+            dl = stack[sp]
+            dl_sp = sp
+          }
+        }
+      }
+      leaf = 0
+    }
+    gap = blank and not opened ? quotes : -1
+    at = end + 1
+  }
+
+  while sp > 0 {
+    sp--
+    nodes[stack[sp] + LAST] = nodes.len()
+  }
+
+  // ---- the lists after the blocks
+
+  let at_lines = nodes.len()
+  for x in lines {
+    nodes.push(x)
+  }
+  let at_blanks = nodes.len()
+  for x in blanks {
+    nodes.push(x)
+  }
+  let at_end = nodes.len()
+  nodes.push(at_lines)
+  nodes.push(at_blanks)
+  nodes.push(at_end)
+  nodes
+}

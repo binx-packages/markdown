@@ -1,0 +1,1312 @@
+/*
+  markdown_inlines.bx: the text of each block into pieces: words, bold,
+  links, code. An inner part of the markdown package: use `import markdown`.
+
+  `inlines` reads each block's text once, from one special character to the
+  next, and keeps the `*` and `[` it can't decide about yet. Like `blocks`,
+  it only calculates with numbers, which is what makes it fast.
+
+  Contents:
+    - characters
+    - names: `&eacute;` and `:maple_leaf:`
+    - addresses by themselves
+    - what a special character starts
+    - inlines
+*/
+
+import markdown_blocks.{
+  is_cdata,
+  is_digit,
+  is_letter,
+  is_space,
+  run,
+  skip,
+  tag_end,
+  trim_end,
+}
+import markdown_flat.{
+  AUTO,
+  CELL,
+  CHAR,
+  CODED,
+  DEL,
+  DIRTY,
+  DT,
+  EM,
+  END,
+  FACE,
+  FOOT,
+  HARD,
+  HEADING,
+  IMAGE_END,
+  INS,
+  KIND,
+  LINK,
+  LINK_END,
+  MAIL,
+  MARK,
+  MATHS,
+  MATHS_WIDE,
+  NAMED,
+  NOTE_REF,
+  NOTHING,
+  O_ATTRIBUTES,
+  O_AUTOLINKS,
+  O_EMOJI,
+  O_GROWTH,
+  O_NOTES,
+  O_PARENS,
+  O_SEED,
+  O_STRIKE,
+  O_SUB,
+  O_UNDER,
+  O_WIKI,
+  PARA,
+  PIECE,
+  QUOTED,
+  REF,
+  SOFT,
+  SPOIL,
+  START,
+  STOP,
+  STRONG,
+  SUB,
+  SUP,
+  TAG,
+  TEXT,
+  UNDER,
+  WIDTH,
+  WWW,
+}
+import markdown_links.{
+  address_end,
+  bare_address,
+  char_at,
+  find_label,
+  hex5,
+  label_end,
+  label_number,
+  record,
+  skip_line,
+  title_end,
+}
+
+// ================================================================ characters
+
+/*
+  What to do at each byte: 0 for nothing. `markdown.bx` makes the table for
+  the settings that are on.
+*/
+let AT_DIRTY = 1       // > and ", which HTML writes otherwise
+let AT_BREAK = 2
+let AT_ESCAPE = 3
+let AT_CODE = 4
+let AT_MARK = 5        // * _ and the others that come in pairs
+let AT_OPEN = 6
+let AT_BANG = 7
+let AT_CLOSE = 8
+let AT_LESS = 9
+let AT_AND = 10
+let AT_W = 11
+let AT_COLON = 12
+let AT_MAIL = 13
+let AT_DOLLAR = 14
+let AT_DASH = 15
+let AT_DOT = 16
+
+fn is_punct(b: Int) -> Bool {
+  (b >= 33 and b <= 47) or (b >= 58 and b <= 64) or (b >= 91 and b <= 96) or (b >= 123 and b <= 126)
+}
+
+private fn is_word(b: Int) -> Bool {
+  is_letter(b) or is_digit(b)
+}
+
+// 1 for a space, 2 for punctuation or a symbol, 0 for anything else.
+fn char_kind(c: Int, punct: String) -> Int {
+  if c < 128 {
+    return c <= 32 ? 1 : is_punct(c) ? 2 : 0
+  }
+  if c == 0xA0 or c == 0x1680 or (c >= 0x2000 and c <= 0x200A) or c == 0x202F or c == 0x205F or c == 0x3000 {
+    return 1
+  }
+  let at = record(punct, 12, c)
+  at >= 0 and c <= hex5(punct, at + 6) ? 2 : 0
+}
+
+// The kind of the character that ends before `i`; a space at the start.
+private fn kind_before(s: String, i: Int, from: Int, punct: String) -> Int {
+  if i <= from {
+    return 1
+  }
+  var k = i - 1
+  while k > from and s.byte(k) & 0xC0 == 0x80 {
+    k--
+  }
+  char_kind(char_at(s, k), punct)
+}
+
+private fn kind_after(s: String, i: Int, end: Int, punct: String) -> Int {
+  i >= end ? 1 : char_kind(char_at(s, i), punct)
+}
+
+/*
+  Can the run of marks between `i` and `to` open (1), close (2), both (3) or
+  neither (0)? That depends on what's around it: `a *b*`, but not `a * b *`.
+*/
+private fn marks_can(s: String, i: Int, to: Int, from: Int, end: Int, punct: String) -> Int {
+  let c = s.byte(i)
+  let before = kind_before(s, i, from, punct)
+  let after = kind_after(s, to, end, punct)
+  let left = after != 1 and (after != 2 or before != 0)
+  let right = before != 1 and (before != 2 or after != 0)
+  var open = left
+  var close = right
+  if c == 95 {
+    open = left and (not right or before == 2)
+    close = right and (not left or after == 2)
+  } else if c == 39 or c == 34 {
+    let prior = i > from ? s.byte(i - 1) : 32
+    open = left and (not right or prior == 40 or prior == 91) and prior != 93 and prior != 41
+  }
+  (open ? 1 : 0) + (close ? 2 : 0)
+}
+
+// ================================================================ names
+
+/*
+  The text that a table has for the name between `from` and `to`: where it
+  starts, or 0. The table is one `name value` a line, in order.
+*/
+fn find_name(t: String, s: String, from: Int, to: Int) -> Int {
+  var low = 0
+  var high = t.len() - 1
+  while low < high {
+    // The line that the middle is in starts at `k`.
+    var k = (low + high) / 2
+    while k > low and t.byte(k - 1) != 10 {
+      k--
+    }
+    var i = from
+    var j = k
+    while i < to and t.byte(j) == s.byte(i) {
+      i++
+      j++
+    }
+    let there = t.byte(j)
+    if i == to and there == 32 {
+      return j + 1
+    }
+    let here = i < to ? s.byte(i) : 32
+    if there < here or there == 10 {
+      while t.byte(j) != 10 {
+        j++
+      }
+      low = j + 1
+    } else {
+      high = k
+    }
+  }
+  0
+}
+
+// Where a name's text in a table ends.
+fn value_end(t: String, at: Int) -> Int {
+  var k = at
+  while t.byte(k) != 10 {
+    k++
+  }
+  k
+}
+
+// After the `;` of what looks like `&name;`, `&#8364;` or `&#x20AC;`, or 0.
+fn entity_end(s: String, i: Int, end: Int) -> Int {
+  var k = i + 1
+  if k < end and s.byte(k) == 35 {
+    k++
+    let hex = k < end and s.byte(k) | 32 == 120
+    if hex {
+      k++
+    }
+    let from = k
+    while k < end and (is_digit(s.byte(k)) or (hex and is_letter(s.byte(k)) and s.byte(k) | 32 < 103)) {
+      k++
+    }
+    return k > from and k - from <= (hex ? 6 : 7) and k < end and s.byte(k) == 59 ? k + 1 : 0
+  }
+  while k < end and k - i < 40 and is_word(s.byte(k)) {
+    k++
+  }
+  k > i + 1 and k < end and s.byte(k) == 59 ? k + 1 : 0
+}
+
+/*
+  What an entity stands for, `to` being after its `;`: a character's number,
+  or minus where its text is in `names`; 0 for a name that doesn't exist.
+*/
+fn entity(s: String, i: Int, to: Int, names: String) -> Int {
+  if s.byte(i + 1) != 35 {
+    if to - i == 9 and s.byte(i + 1) == 78 and s.byte(i + 4) == 76 and s.byte(i + 8) == 59 and is_newline(s, i) {
+      return 10
+    }
+    let at = find_name(names, s, i + 1, to - 1)
+    return at > 0 and names.byte(at + 1) == 10 ? names.byte(at) : -at
+  }
+  let hex = s.byte(i + 2) | 32 == 120
+  var n = 0
+  for k in i + (hex ? 3 : 2)..to - 1 {
+    let b = s.byte(k)
+    n = n * (hex ? 16 : 10) + (b < 58 ? b - 48 : (b | 32) - 87)
+  }
+  n == 0 or n > 0x10FFFF or (n >= 0xD800 and n <= 0xDFFF) ? 0xFFFD : n
+}
+
+// `&NewLine;`, whose text can't be in a table of lines.
+private fn is_newline(s: String, i: Int) -> Bool {
+  (
+    s.byte(i + 2) == 101
+    and s.byte(i + 3) == 119
+    and s.byte(i + 5) == 105
+    and s.byte(i + 6) == 110
+    and s.byte(i + 7) == 101
+  )
+}
+
+// `:name:`: after its second colon, or 0.
+private fn face_end(s: String, i: Int, end: Int) -> Int {
+  var k = i + 1
+  while k < end and (is_word(s.byte(k)) or s.byte(k) == 95 or s.byte(k) == 43 or s.byte(k) == 45) {
+    k++
+  }
+  k > i + 1 and k < end and s.byte(k) == 58 ? k + 1 : 0
+}
+
+// ================================================================ addresses by themselves
+
+// `<https://montreal.ca>`: where its `>` is, or 0.
+private fn angle_address(s: String, i: Int, end: Int) -> Int {
+  var k = i + 1
+  while k < end and (is_word(s.byte(k)) or s.byte(k) == 43 or s.byte(k) == 45 or s.byte(k) == 46) {
+    k++
+  }
+  if k - i < 3 or k - i > 33 or k == end or s.byte(k) != 58 or not is_letter(s.byte(i + 1)) {
+    return 0
+  }
+  while k < end {
+    let b = s.byte(k)
+    if b == 62 {
+      return k
+    }
+    if b <= 32 or b == 60 {
+      return 0
+    }
+    k++
+  }
+  0
+}
+
+// `<info@example.com>`: where its `>` is, or 0.
+private fn angle_mail(s: String, i: Int, end: Int) -> Int {
+  var k = i + 1
+  while k < end and s.byte(k) != 64 {
+    let b = s.byte(k)
+    if not (is_word(b) or (is_punct(b) and mail_letter(b))) {
+      return 0
+    }
+    k++
+  }
+  if k == i + 1 or k == end {
+    return 0
+  }
+
+  // Parts of 1 to 63 letters, digits and `-`, with a dot between them.
+  while true {
+    let from = k + 1
+    k = from
+    while k < end and (is_word(s.byte(k)) or s.byte(k) == 45) {
+      k++
+    }
+    if k == end or k == from or k - from > 63 or s.byte(from) == 45 or s.byte(k - 1) == 45 {
+      return 0
+    }
+    if s.byte(k) == 62 {
+      return k
+    }
+    if s.byte(k) != 46 {
+      return 0
+    }
+  }
+}
+
+// The signs an email address may have before its `@`.
+private fn mail_letter(b: Int) -> Bool {
+  not (b == 34 or b == 40 or b == 41 or b == 44 or b == 58 or b == 59 or b == 60 or b == 62 or b == 64 or b == 91 or b == 92 or b == 93)
+}
+
+/*
+  Where a domain without spaces ends, or 0 when it isn't one: an `_` can't
+  be in its last two parts, and it has a dot unless `short`. A very long one
+  is taken as it is, as GitHub does, so that nothing is read again and again.
+*/
+private fn domain_end(s: String, i: Int, end: Int, short: Bool, punct: String) -> Int {
+  var dots = 0
+  var before = 0
+  var last = 0
+  var k = i
+  while k < end {
+    let b = s.byte(k)
+    if b == 95 {
+      last++
+    } else if b == 46 {
+      before = last
+      last = 0
+      dots++
+    } else if b != 45 and not is_word(b) and (b < 128 or not is_domain_letter(char_at(s, k), punct)) {
+      break
+    }
+    k += b < 128 ? 1 : b < 224 ? 2 : b < 240 ? 3 : 4
+  }
+  if before + last > 0 and dots <= 10 {
+    return 0
+  }
+  k > i and (short or dots > 0) ? k : 0
+}
+
+// A domain may have letters of all alphabets, and emoji.
+private fn is_domain_letter(c: Int, punct: String) -> Bool {
+  char_kind(c, punct) == 0 or c > 0x1F000 or (c >= 0x2600 and c < 0x27C0)
+}
+
+// Where an address ends that goes on until a space: without the dot or the
+// `)` that belong to the sentence around it.
+private fn address_stop(s: String, from: Int, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end and s.byte(k) > 32 and s.byte(k) != 60 {
+    k++
+  }
+
+  var open = 0
+  var close = 0
+  for j in from..k {
+    let b = s.byte(j)
+    open += b == 40 ? 1 : 0
+    close += b == 41 ? 1 : 0
+  }
+  while k > from {
+    let b = s.byte(k - 1)
+    if b == 41 {
+      if close <= open {
+        break
+      }
+      close--
+      k--
+    } else if b == 59 {
+      // `&amp;` at the end isn't part of it.
+      var j = k - 2
+      while j > from and is_letter(s.byte(j)) {
+        j--
+      }
+      k = j < k - 2 and s.byte(j) == 38 ? j : k - 1
+    } else if b == 63 or b == 33 or b == 46 or b == 44 or b == 58 or b == 42 or b == 95 or b == 126 or b == 39 or b == 34 {
+      k--
+    } else {
+      break
+    }
+  }
+  k
+}
+
+// `www.` at `i`: where the address ends, or 0.
+private fn www_end(s: String, i: Int, from: Int, end: Int, punct: String) -> Int {
+  if i + 4 >= end or s.byte(i + 1) != 119 or s.byte(i + 2) != 119 or s.byte(i + 3) != 46 {
+    return 0
+  }
+  if i > from {
+    let b = s.byte(i - 1)
+    if not (is_space(b) or b == 42 or b == 95 or b == 126 or b == 40) {
+      return 0
+    }
+  }
+  let domain = domain_end(s, i, end, false, punct)
+  domain == 0 ? 0 : address_stop(s, i, domain, end)
+}
+
+// `://` at `i`: where the `http`, `https` or `ftp` before it starts, or -1.
+private fn scheme_start(s: String, i: Int, from: Int, end: Int) -> Int {
+  if i + 3 >= end or s.byte(i + 1) != 47 or s.byte(i + 2) != 47 {
+    return -1
+  }
+  var k = i
+  while k > from and i - k < 6 and is_letter(s.byte(k - 1)) {
+    k--
+  }
+  var name = 0
+  for j in k..i {
+    name = name * 32 + (s.byte(j) & 31)
+  }
+  // Five bits for each letter: ftp, http, https.
+  name == 6800 or name == 283280 or name == 9064979 ? k : -1
+}
+
+// An email's `@` at `i`: where the address starts, or -1.
+private fn mail_start(s: String, i: Int, from: Int) -> Int {
+  var k = i
+  while k > from {
+    let b = s.byte(k - 1)
+    if not (is_word(b) or b == 46 or b == 45 or b == 95 or b == 43) {
+      break
+    }
+    k--
+  }
+  k < i ? k : -1
+}
+
+// Where the email address ends whose `@` is at `i`, or 0.
+private fn mail_end(s: String, i: Int, end: Int) -> Int {
+  var k = i + 1
+  var dots = 0
+  while k < end {
+    let b = s.byte(k)
+    if b == 46 and k + 1 < end and is_word(s.byte(k + 1)) {
+      dots++
+    } else if not (is_word(b) or b == 45 or b == 95) {
+      break
+    }
+    k++
+  }
+  let last = s.byte(k - 1)
+  dots > 0 and last != 45 and last != 95 ? k : 0
+}
+
+// `mailto:` (1) or `xmpp:` (2) right before `i`, or 0.
+private fn mail_scheme(s: String, i: Int, from: Int) -> Int {
+  var k = i - 1
+  if k < from or s.byte(k) != 58 {
+    return 0
+  }
+  var name = 0
+  while k > from and i - k < 8 and is_letter(s.byte(k - 1)) {
+    k--
+  }
+  for j in k..i - 1 {
+    name = name * 32 + (s.byte(j) & 31)
+  }
+  name == 437564047 ? 1 : name == 800272 ? 2 : 0
+}
+
+// ================================================================ what a special character starts
+
+// The next byte that the settings have something for.
+private fn next_special(s: String, o: List[Int], i: Int, end: Int) -> Int {
+  for k in i..end {
+    if o[s.byte(k)] != 0 {
+      return k
+    }
+  }
+  end
+}
+
+// Raw HTML that isn't a tag: a comment (2), `<? ?>` (3), `<!X >` (4) or
+// CDATA (5), as HTML blocks are numbered; 0 for neither.
+private fn html_piece(s: String, i: Int, end: Int) -> Int {
+  if i + 2 >= end {
+    return 0
+  }
+  let b = s.byte(i + 1)
+  if b == 63 {
+    return 3
+  }
+  if b != 33 {
+    return 0
+  }
+  if i + 3 < end and s.byte(i + 2) == 45 and s.byte(i + 3) == 45 {
+    return 2
+  }
+  is_letter(s.byte(i + 2)) ? 4 : is_cdata(s, i, end) ? 5 : 0
+}
+
+// Where that piece of HTML ends, or 0.
+private fn html_piece_end(s: String, i: Int, end: Int, kind: Int) -> Int {
+  let from = i + (kind == 5 ? 9 : 2)
+  for k in from..end {
+    if s.byte(k) == 62 {
+      if kind == 4 {
+        return k + 1
+      }
+      if kind == 3 and k > from and s.byte(k - 1) == 63 {
+        return k + 1
+      }
+      if kind == 2 and s.byte(k - 1) == 45 and s.byte(k - 2) == 45 {
+        return k + 1
+      }
+      if kind == 5 and k > from + 1 and s.byte(k - 1) == 93 and s.byte(k - 2) == 93 {
+        return k + 1
+      }
+    }
+  }
+  0
+}
+
+// The `$` that ends a formula in a sentence, or 0: it has no space before
+// it and no digit after it, so `$5 and $6` isn't one.
+private fn math_end(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end {
+    let b = s.byte(k)
+    if b == 36 and k > i and not is_space(s.byte(k - 1)) and (k + 1 == end or not is_digit(s.byte(k + 1))) {
+      return k
+    }
+    k += b == 92 ? 2 : 1
+  }
+  0
+}
+
+private fn wide_math_end(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k + 1 < end {
+    if s.byte(k) == 36 and s.byte(k + 1) == 36 {
+      return k
+    }
+    k += s.byte(k) == 92 ? 2 : 1
+  }
+  0
+}
+
+// `{.button title="Go"}` right after a link: its end, or `i` for none.
+fn braces_end(s: String, i: Int, end: Int) -> Int {
+  if i + 2 >= end or s.byte(i) != 123 or is_space(s.byte(i + 1)) {
+    return i
+  }
+  for k in i + 1..end {
+    let b = s.byte(k)
+    if b == 125 {
+      return k > i + 1 ? k + 1 : i
+    }
+    if b == 123 or b == 10 or b == 60 {
+      return i
+    }
+  }
+  i
+}
+
+// `[[page|words]]`: where its first `]` is, or 0.
+private fn wiki_end(s: String, i: Int, end: Int) -> Int {
+  for k in i + 2..end - 1 {
+    let b = s.byte(k)
+    if b == 93 {
+      return s.byte(k + 1) == 93 and k > i + 2 ? k : 0
+    }
+    if b == 91 or b == 10 {
+      return 0
+    }
+  }
+  0
+}
+
+// `[^name]` at `i`: its footnote's block, -2 when there's none with that
+// name, or -1 when it's something else.
+private fn note_at(s: String, d: List[Int], o: List[Int], fold: String, i: Int, end: Int) -> Int {
+  if i + 1 >= end or s.byte(i + 1) != 94 {
+    return -1
+  }
+  let close = label_end(s, i, end)
+  let after = close + 1 < end ? s.byte(close + 1) : 0
+  if close == 0 or after == 40 {
+    return -1
+  }
+  let found = find_label(d, label_number(s, i + 1, close, o[O_SEED], fold))
+  found < 0 ? -found - 1 : found == 0 and after != 91 ? -2 : -1
+}
+
+// The place of a mark in the table of where to stop looking.
+private fn mark_slot(c: Int) -> Int {
+  match c {
+    42 -> 0
+    95 -> 1
+    126 -> 2
+    61 -> 3
+    43 -> 4
+    124 -> 5
+    94 -> 6
+    39 -> 7
+    _ -> 8
+  }
+}
+
+// ================================================================ inlines
+
+// An open mark: its first piece, its character, how many of them are left,
+// what it can do, the marks before and after it, and how many there were.
+let M_PIECE = 0
+let M_CHAR = 1
+let M_COUNT = 2
+let M_CAN = 3
+let M_PREV = 4
+let M_NEXT = 5
+let M_TOTAL = 6
+let M_WIDTH = 7
+
+// An open bracket: its piece, where its text starts, whether it can still be
+// a link, whether it's an image's, the last mark before it, whether another
+// bracket opened inside, and the last quote before it.
+let K_PIECE = 0
+let K_START = 1
+let K_LIVE = 2
+let K_IMAGE = 3
+let K_MARK = 4
+let K_INNER = 5
+let K_QUOTE = 6
+let K_WIDTH = 7
+
+/*
+  The pieces of every text, in the order of the blocks `b`, then the links
+  they name (REF numbers each), then, for each block, where its pieces start;
+  and at the end where these two parts start, and where they end.
+*/
+let AT_REFS = 3
+let AT_FIRST = 2
+
+fn inlines(s: String, b: List[Int], d: List[Int], o: List[Int], punct: String, fold: String, names: String, faces: String) -> List[Int] {
+  let nodes = b[b.len() - FOOT]
+  var out: List[Int] = []
+  var links: List[Int] = []
+  var first: List[Int] = []
+
+  var marks: List[Int] = []
+  var floor: List[Int] = List.filled(54, 0)
+  var brackets: List[Int] = []
+
+  // Where a run of so many backticks was last seen, and the block that was
+  // read to its end for them: looking again would find nothing new.
+  var ticks: List[Int] = List.filled(81, -1)
+  var ticks_done = -1
+
+  // The same for what ends HTML's comments and the like, and formulas.
+  var no_end: List[Int] = List.filled(8, -1)
+
+  // How much text the labels' addresses may still add.
+  var growth = o[O_GROWTH] > s.len() ? o[O_GROWTH] : s.len()
+
+  var c = 0
+  while c < nodes {
+    first.push(out.len())
+    let kind = b[c + KIND]
+    if kind != PARA and kind != HEADING and kind != CELL and kind != DT {
+      c += WIDTH
+      continue
+    }
+
+    let start = b[c + START]
+    let end = b[c + END]
+    var i = start
+
+    // The text not given yet starts at `from`.
+    var from = i
+    var how = TEXT
+    // The last mark, and the last quote: two chains, because `"a *b" c*`
+    // has both a quote and a bold part.
+    var last_mark = -1
+    var last_quote = -1
+    var mn = 0
+    var bn = 0
+
+    // How many of the open brackets can't be links any more.
+    var spent = 0
+
+    while true {
+      i = next_special(s, o, i, end)
+
+      // What the text before it is, up to `cut`; what comes after it, from
+      // `next` on; and the piece in between, -1 when it's text after all.
+      var cut = i
+      var next = i + 1
+      var resume = -1
+      var piece = -1
+      var pa = i
+      var pb = i + 1
+      var after_how = TEXT
+
+      // The marks after these two get their meaning now.
+      var settle = false
+      var below = -1
+      var below_quote = -1
+      var can = 0
+
+      let at = i < end ? o[s.byte(i)] : 0
+      if i >= end {
+        piece = STOP
+        settle = true
+      } else if at == AT_DIRTY {
+        how = DIRTY
+      } else if at == AT_BREAK {
+        cut = trim_end(s, from, i)
+        let hard = i - cut >= 2 and s.byte(i - 1) == 32 and s.byte(i - 2) == 32
+        piece = hard ? HARD : SOFT
+        next = skip(s, i + 1, end)
+      } else if at == AT_ESCAPE {
+        let e = i + 1 < end ? s.byte(i + 1) : 0
+        if e == 10 {
+          piece = HARD
+          next = skip(s, i + 2, end)
+        } else if is_punct(e) {
+          piece = NOTHING
+          resume = i + 1
+          next = i + 2
+          after_how = e == 60 or e == 62 or e == 38 or e == 34 ? DIRTY : TEXT
+        }
+      } else if at == AT_CODE {
+        let long = run(s, i, end)
+        next = i + long
+        if long <= 80 and (ticks_done != c or ticks[long] > i) {
+          var k = next
+          var close = -1
+          while k < end {
+            if s.byte(k) == 96 {
+              let r = run(s, k, end)
+              if r <= 80 {
+                ticks[r] = k
+              }
+              if r == long {
+                close = k
+                break
+              }
+              k += r
+            } else {
+              k++
+            }
+          }
+          if close < 0 {
+            ticks_done = c
+          } else {
+            piece = CODED
+            pa = next
+            pb = close
+            next = close + long
+
+            // One space at each end isn't part of it, unless it's all spaces.
+            if pb - pa > 1 and is_space(s.byte(pa)) and is_space(s.byte(pb - 1)) and s.byte(pa) != 9 and s.byte(pb - 1) != 9 {
+              var some = pa
+              while some < pb and is_space(s.byte(some)) and s.byte(some) != 9 {
+                some++
+              }
+              if some < pb {
+                pa = s.byte(pa) == 10 ? skip(s, pa + 1, pb) : pa + 1
+                pb--
+              }
+            }
+          }
+        }
+      } else if at == AT_MARK {
+        let m = s.byte(i)
+        let quote = m == 39 or m == 34
+        let long = quote ? 1 : run(s, i, end)
+        next = i + long
+        let known = (
+          m == 42
+          or m == 95
+          or quote
+          or (m == 126 and ((long == 2 and o[O_STRIKE] == 1) or (long == 1 and o[O_STRIKE] + o[O_SUB] > 0)))
+          or (m == 94 and long == 1)
+          or (long == 2 and m != 126 and m != 94)
+        )
+        can = known ? marks_can(s, i, next, start, end, punct) : 0
+        pb = long
+        if quote {
+          piece = QUOTED
+          pa = m == 39 ? 3 : can & 2 == 2 ? 1 : 0
+        } else if can > 0 {
+          piece = TEXT
+        }
+      } else if at == AT_OPEN or at == AT_BANG {
+        let bang = at == AT_BANG
+        if bang and (i + 1 == end or s.byte(i + 1) != 91 or (o[O_NOTES] == 1 and note_at(s, d, o, fold, i + 1, end) >= 0)) {
+          i = next
+          continue
+        }
+        piece = TEXT
+        next = bang ? i + 2 : i + 1
+        pb = next
+        if not bang and o[O_WIKI] == 1 and i + 1 < end and s.byte(i + 1) == 91 {
+          let close = wiki_end(s, i, end)
+          if close > 0 {
+            var bar = i + 2
+            while bar < close and s.byte(bar) != 124 {
+              bar++
+            }
+            links.push(i + 2)
+            links.push(bar)
+            for k in 2..REF {
+              links.push(0)
+            }
+            piece = LINK
+            pa = links.len() - REF
+            pb = bar < close ? bar + 1 : i + 2
+            next = close + 2
+          }
+        } else if not bang and o[O_NOTES] == 1 {
+          let note = note_at(s, d, o, fold, i, end)
+          if note >= 0 {
+            piece = NOTE_REF
+            pa = note
+            next = label_end(s, i, end) + 1
+          } else if note == -2 {
+            // A footnote that isn't there: its name stays as it is.
+            how = DIRTY
+            i = label_end(s, i, end) + 1
+            continue
+          }
+        }
+      } else if at == AT_CLOSE {
+        if bn > 0 {
+          let k = (bn - 1) * K_WIDTH
+          spent = spent < bn ? spent : bn - 1
+          if brackets[k + K_LIVE] == 0 {
+            bn--
+          } else {
+            // `(address "title")`
+            var link = -1
+            if next < end and s.byte(next) == 40 {
+              let to = skip_line(s, next + 1, end, 0)
+              let stop = address_end(s, to, end, o[O_PARENS])
+              if stop >= 0 {
+                let quote = skip_line(s, stop, end, 0)
+                let close = quote > stop and quote < end ? title_end(s, quote, end) : 0
+                let last = close > 0 ? skip_line(s, close, end, 0) : quote
+                if last < end and s.byte(last) == 41 {
+                  link = links.len()
+                  let text = stop > to ? bare_address(s, to) : to
+                  links.push(text)
+                  links.push(stop - text + to)
+                  links.push(close > 0 ? quote + 1 : 0)
+                  links.push(close > 0 ? close - 1 : 0)
+                  links.push(0)
+                  links.push(0)
+                  next = last + 1
+                }
+              }
+            }
+
+            // `[label]`, `[]`, or the text itself as the label
+            if link < 0 {
+              let named = next < end and s.byte(next) == 91 ? label_end(s, next, end) : 0
+              let bare = next + 1 < end and s.byte(next) == 91 and s.byte(next + 1) == 93
+              let text = brackets[k + K_START]
+              var found = 0
+              if named > 0 {
+                found = find_label(d, label_number(s, next + 1, named, o[O_SEED], fold))
+              } else if brackets[k + K_INNER] == 0 and i - text < 1000 and i > text {
+                found = find_label(d, label_number(s, text, i, o[O_SEED], fold))
+              }
+              if found > 0 {
+                let from_label = d[d.len() - FOOT] + (found - 1) * REF
+                let cost = d[from_label + 1] - d[from_label] + d[from_label + 3] - d[from_label + 2]
+                if cost <= growth {
+                  growth -= cost
+                  link = links.len()
+                  for r in 0..REF {
+                    links.push(d[from_label + r])
+                  }
+                  next = named > 0 ? named + 1 : bare ? next + 2 : next
+                }
+              }
+            }
+
+            bn--
+            if link >= 0 {
+              if o[O_ATTRIBUTES] == 1 {
+                let close = braces_end(s, next, end)
+                if close > next {
+                  links[link + 4] = next + 1
+                  links[link + 5] = close - 1
+                  next = close
+                }
+              }
+              let image = brackets[k + K_IMAGE] == 1
+              piece = image ? IMAGE_END : LINK_END
+              pa = link
+              pb = brackets[k + K_PIECE]
+              settle = true
+              below = brackets[k + K_MARK]
+              below_quote = brackets[k + K_QUOTE]
+
+              // A link can't hold another one: the `[` before it that are
+              // still open are text now.
+              if not image {
+                for above in spent..bn {
+                  if brackets[above * K_WIDTH + K_IMAGE] == 0 {
+                    brackets[above * K_WIDTH + K_LIVE] = 0
+                  }
+                }
+                spent = bn
+              }
+            }
+          }
+        }
+      } else if at == AT_LESS {
+        let address = angle_address(s, i, end)
+        let mail = address > 0 ? 0 : angle_mail(s, i, end)
+        let tag = address + mail > 0 ? 0 : tag_end(s, i, end)
+        if address + mail > 0 {
+          piece = address > 0 ? AUTO : MAIL
+          pa = i + 1
+          pb = address + mail
+          next = pb + 1
+        } else if tag > 0 {
+          piece = TAG
+          pb = tag
+          next = tag
+        } else {
+          let what = html_piece(s, i, end)
+          if what > 0 and no_end[what] != c {
+            let close = html_piece_end(s, i, end, what)
+            if close > 0 {
+              piece = TAG
+              pb = close
+              next = close
+            } else {
+              no_end[what] = c
+            }
+          }
+        }
+        how = piece < 0 ? DIRTY : how
+      } else if at == AT_AND {
+        let to = entity_end(s, i, end)
+        let value = to > 0 ? entity(s, i, to, names) : 0
+        if value > 0 {
+          piece = CHAR
+          pa = value
+          next = to
+        } else if value < 0 {
+          piece = NAMED
+          pa = -value
+          pb = value_end(names, pa)
+          next = to
+        } else {
+          how = DIRTY
+        }
+      } else if at == AT_W {
+        let to = bn == 0 ? www_end(s, i, start, end, punct) : 0
+        if to > 0 {
+          piece = WWW
+          pb = to
+          next = to
+        }
+      } else if at == AT_COLON {
+        let scheme = bn == 0 and o[O_AUTOLINKS] == 1 ? scheme_start(s, i, from, end) : -1
+        if scheme >= 0 {
+          let domain = domain_end(s, i + 3, end, true, punct)
+          if domain > 0 {
+            cut = scheme
+            piece = AUTO
+            pa = scheme
+            pb = address_stop(s, scheme, domain, end)
+            next = pb
+          }
+        } else if o[O_EMOJI] == 1 {
+          let to = face_end(s, i, end)
+          let value = to > 0 ? find_name(faces, s, i + 1, to - 1) : 0
+          if value > 0 {
+            piece = FACE
+            pa = value
+            pb = value_end(faces, value)
+            next = to
+          }
+        }
+      } else if at == AT_MAIL {
+        let name = bn == 0 ? mail_start(s, i, from) : -1
+        var to = name >= 0 ? mail_end(s, i, end) : 0
+        if to > 0 {
+          let scheme = mail_scheme(s, name, from)
+          piece = scheme > 0 ? AUTO : MAIL
+          pa = scheme == 1 ? name - 7 : scheme == 2 ? name - 5 : name
+          if scheme == 2 and to < end and s.byte(to) == 47 {
+            // xmpp: has a `/device` after the address.
+            to++
+            while to < end and (is_word(s.byte(to)) or s.byte(to) == 64 or s.byte(to) == 46) {
+              to++
+            }
+            while s.byte(to - 1) == 46 {
+              to--
+            }
+          }
+          cut = pa
+          pb = to
+          next = to
+        }
+      } else if at == AT_DOLLAR {
+        let wide = i + 1 < end and s.byte(i + 1) == 36
+        let width = wide ? 2 : 1
+        let which = wide ? 1 : 0
+        next = i + width
+        if no_end[which] != c and next < end and (wide or not is_space(s.byte(next))) {
+          let close = wide ? wide_math_end(s, next, end) : math_end(s, next, end)
+          if close > next {
+            piece = wide ? MATHS_WIDE : MATHS
+            pa = next
+            pb = close
+            next = close + width
+          } else if close == 0 {
+            no_end[which] = c
+          }
+        }
+      } else if at == AT_DASH {
+        let long = run(s, i, end)
+        next = i + long
+        if long > 1 {
+          piece = CHAR
+          pb = long
+        }
+      } else if at == AT_DOT {
+        if i + 2 < end and s.byte(i + 1) == 46 and s.byte(i + 2) == 46 {
+          piece = CHAR
+          pa = 0x2026
+          next = i + 3
+        }
+      }
+
+      if piece < 0 {
+        i = next
+        continue
+      }
+
+      // ---- the text before it, then the piece
+
+      if cut > from {
+        out.push(how)
+        out.push(from)
+        out.push(cut)
+      }
+      i = next
+      from = resume >= 0 ? resume : next
+      how = after_how
+
+      let me = out.len()
+      if at == AT_MARK {
+        for k in 0..pb {
+          out.push(piece)
+          out.push(piece == QUOTED ? pa : cut + k)
+          out.push(cut + k + 1)
+        }
+        if can > 0 {
+          let last = piece == QUOTED ? last_quote : last_mark
+          if last >= 0 {
+            marks[last + M_NEXT] = mn
+          }
+          if mn == marks.len() {
+            for k in 0..M_WIDTH {
+              marks.push(0)
+            }
+          }
+          marks[mn + M_PIECE] = me
+          marks[mn + M_CHAR] = s.byte(cut)
+          marks[mn + M_COUNT] = pb
+          marks[mn + M_CAN] = can
+          marks[mn + M_PREV] = last
+          marks[mn + M_NEXT] = -1
+          marks[mn + M_TOTAL] = pb
+          if piece == QUOTED {
+            last_quote = mn
+          } else {
+            last_mark = mn
+          }
+          mn += M_WIDTH
+        }
+      } else if at == AT_DASH {
+        // Three are a long dash and two a short one; others are made of
+        // them, all of one kind when they can be.
+        let long = pb
+        let wide = long % 3 == 0 ? long / 3 : long % 2 == 0 ? 0 : long % 3 == 2 ? (long - 2) / 3 : (long - 4) / 3
+        for k in 0..wide + (long - wide * 3) / 2 {
+          out.push(CHAR)
+          out.push(k < wide ? 0x2014 : 0x2013)
+          out.push(0)
+        }
+      } else if piece == LINK_END or piece == IMAGE_END {
+        out[pb] = piece - 1
+        out[pb + 1] = pa
+        out[pb + 2] = me
+        out.push(piece)
+        out.push(pa)
+        out.push(pb)
+      } else if piece == LINK {
+        // `[[page|words]]`, whole
+        out.push(LINK)
+        out.push(pa)
+        out.push(me + 2 * PIECE)
+        out.push(DIRTY)
+        out.push(pb)
+        out.push(next - 2)
+        out.push(LINK_END)
+        out.push(pa)
+        out.push(me)
+      } else if piece != NOTHING {
+        out.push(piece)
+        out.push(pa)
+        out.push(pb)
+      }
+
+      if (at == AT_OPEN or at == AT_BANG) and piece == TEXT {
+        if bn > 0 {
+          brackets[(bn - 1) * K_WIDTH + K_INNER] = 1
+        }
+        let k = bn * K_WIDTH
+        if k == brackets.len() {
+          for f in 0..K_WIDTH {
+            brackets.push(0)
+          }
+        }
+        brackets[k + K_PIECE] = me
+        brackets[k + K_START] = next
+        brackets[k + K_LIVE] = 1
+        brackets[k + K_IMAGE] = at == AT_BANG ? 1 : 0
+        brackets[k + K_MARK] = last_mark
+        brackets[k + K_INNER] = 0
+        brackets[k + K_QUOTE] = last_quote
+        bn++
+      }
+
+      // ---- the marks since then find their other half, then the quotes
+
+      for chain in 0..settle ? 2 : 0 {
+        let bottom = chain == 0 ? below : below_quote
+        let last = chain == 0 ? last_mark : last_quote
+        if last <= bottom {
+          continue
+        }
+        for k in 0..54 {
+          floor[k] = bottom
+        }
+        var closer = -1
+        var base = last
+        while base > bottom {
+          closer = base
+          base = marks[base + M_PREV]
+        }
+
+        while closer >= 0 {
+          if marks[closer + M_CAN] < 2 {
+            closer = marks[closer + M_NEXT]
+            continue
+          }
+          let m = marks[closer + M_CHAR]
+          let both = marks[closer + M_CAN] == 3
+          let total = marks[closer + M_TOTAL]
+          let single = m == 42 or m == 95
+          let slot = mark_slot(m) * 6 + (both ? 3 : 0) + total % 3
+
+          var opener = marks[closer + M_PREV]
+          var found = false
+          while opener > floor[slot] {
+            if marks[opener + M_CHAR] == m and marks[opener + M_CAN] & 1 == 1 {
+              if single {
+                // `*a**b*`: marks that can do both don't mix, when their
+                // sizes add up to a multiple of 3.
+                let mixed = both or marks[opener + M_CAN] == 3
+                found = not mixed or total % 3 == 0 or (total + marks[opener + M_TOTAL]) % 3 != 0
+              } else {
+                found = marks[opener + M_COUNT] == marks[closer + M_COUNT]
+              }
+              if found {
+                break
+              }
+            }
+            opener = marks[opener + M_PREV]
+          }
+
+          let after = marks[closer + M_NEXT]
+          if not found {
+            floor[slot] = closer - 1
+            if not both {
+              // It can't open either: it's text.
+              let before = marks[closer + M_PREV]
+              if before >= 0 {
+                marks[before + M_NEXT] = after
+              }
+              if after >= 0 {
+                marks[after + M_PREV] = before
+              }
+            }
+            closer = after
+            continue
+          }
+
+          let left = marks[opener + M_COUNT]
+          let right = marks[closer + M_COUNT]
+          let use = single ? (left > 1 and right > 1 ? 2 : 1) : left
+          let opening = marks[opener + M_PIECE] + (left - use) * PIECE
+          let closing = marks[closer + M_PIECE]
+          if m == 39 or m == 34 {
+            out[opening + 1] = m == 39 ? 2 : 0
+            out[closing + 1] = m == 39 ? 3 : 1
+          } else {
+            let what = (
+              single
+              ? use == 1 ? EM : m == 95 and o[O_UNDER] == 1 ? UNDER : STRONG
+              : m == 126 ? use == 1 and o[O_SUB] == 1 ? SUB : DEL
+              : m == 61 ? MARK
+              : m == 43 ? INS
+              : m == 124 ? SPOIL
+              : SUP
+            )
+            out[opening] = what
+            out[closing] = what + 1
+            if use == 2 {
+              out[opening + PIECE] = NOTHING
+              out[closing + PIECE] = NOTHING
+            }
+          }
+          marks[opener + M_COUNT] = left - use
+          marks[closer + M_COUNT] = right - use
+          marks[closer + M_PIECE] = closing + use * PIECE
+
+          // The marks between the two are text; a used up one goes away.
+          let before = left == use ? marks[opener + M_PREV] : opener
+          marks[closer + M_PREV] = before
+          if before >= 0 {
+            marks[before + M_NEXT] = closer
+          }
+          if right == use {
+            if before >= 0 {
+              marks[before + M_NEXT] = after
+            }
+            if after >= 0 {
+              marks[after + M_PREV] = before
+            }
+            closer = after
+          }
+        }
+        if base >= 0 {
+          marks[base + M_NEXT] = -1
+        }
+        if chain == 0 {
+          last_mark = base
+        } else {
+          last_quote = base
+        }
+      }
+      if settle {
+        let top = last_mark > last_quote ? last_mark : last_quote
+        mn = top < 0 ? 0 : top + M_WIDTH
+      }
+
+      if piece == STOP {
+        break
+      }
+    }
+    c += WIDTH
+  }
+
+  let at_refs = out.len()
+  for x in links {
+    out.push(x)
+  }
+  let at_first = out.len()
+  for x in first {
+    out.push(x)
+  }
+  let at_end = out.len()
+  out.push(at_refs)
+  out.push(at_first)
+  out.push(at_end)
+  out
+}

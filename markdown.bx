@@ -1,0 +1,487 @@
+/*
+  markdown.bx: Markdown to HTML, safe for what visitors write.
+
+    markdown.html("# Bonjour **Montréal**")     // <h1>Bonjour <strong>...
+    http.html(markdown.html(comment.text))      // raw HTML comes out as text
+
+  Contents:
+    - settings
+    - in one line
+    - the tree
+    - a document
+*/
+
+import markdown_flat
+import markdown_own.{own, own_settings, own_tree}
+import markdown_read
+import markdown_tree
+import markdown_write
+
+// ================================================================ settings
+
+// What happens to a visitor's HTML: written as text, or left out.
+enum RawHtml {
+  Escape
+  Remove
+}
+
+type Options {
+  // ---- GitHub's additions, on unless you say otherwise
+
+  tables: Bool = true
+  strikethrough: Bool = true
+  tasks: Bool = true
+  autolinks: Bool = true
+
+  // ---- more to write with, off unless you ask for it
+
+  footnotes: Bool = false
+  heading_ids: Bool = false
+  anchors: Bool = false
+  definitions: Bool = false
+  alerts: Bool = false
+  smart: Bool = false
+  front_matter: Bool = false
+  attributes: Bool = false
+  math: Bool = false
+  emoji: Bool = false
+  superscript: Bool = false
+  subscript: Bool = false
+  highlight: Bool = false
+  insert: Bool = false
+  underline: Bool = false
+  spoilers: Bool = false
+  wikilinks: Bool = false
+  toc_marker: String = ""
+  references: Map[String, String] = {}
+
+  // ---- what a visitor's text may do
+
+  raw_html: RawHtml = Escape
+  filter_tags: Bool = false
+  schemes: List[String] = ["http", "https", "mailto", "tel", "sms", "ftp", "ftps", "sftp", "xmpp", "irc", "ircs", "geo"]
+  image_schemes: List[String] = ["http", "https"]
+  allowed_attributes: List[String] = ["title", "width", "height", "lang", "dir", "align", "loading"]
+
+  // ---- how the HTML looks
+
+  hard_breaks: Bool = false
+  soft_break: String = "\n"
+  xhtml: Bool = true
+  nested_bold: Bool = true
+  code_class: String = "language-"
+  id_prefix: String = ""
+  link_rel: String = ""
+  away_rel: String = ""
+  away_target: String = ""
+  anchor_text: String = "#"
+  back_text: String = "↩"
+  back_label: String = "Back to reference"
+  quotes: List[String] = ["“", "”", "‘", "’"]
+  alert_titles: Map[String, String] = {
+    "note": "Note",
+    "tip": "Tip",
+    "important": "Important",
+    "warning": "Warning",
+    "caution": "Caution"
+  }
+  excerpt_end: String = "..."
+  toc_from: Int = 1
+  toc_to: Int = 6
+  table_width: Int = 60
+
+  // ---- limits
+
+  max_size: Int = 100_000_000
+  max_nesting: Int = 100
+  max_parentheses: Int = 32
+  max_cells: Int = 500_000
+  max_growth: Int = 100_000
+
+  // A visitor's text as HTML that is safe in a page.
+  @trusted(html)
+  fn html(self, text: String) -> String {
+    markdown_read.write(self.flat(text, self.visitor(), false))
+  }
+
+  // One line, without the paragraph around it: a title, a button.
+  @trusted(html)
+  fn inline(self, text: String) -> String {
+    markdown_read.write(self.flat(text, self.visitor(), true))
+  }
+
+  // A text of your own: its HTML stays, and its links lead anywhere.
+  @html(text)
+  @trusted(html)
+  fn trusted_html(self, text: String) -> String {
+    markdown_read.write(self.flat(text, self.author(), false))
+  }
+
+  // The words without their marks.
+  fn text(self, text: String) -> String {
+    self.parse(text).text()
+  }
+
+  // The first words, `max` characters at most.
+  fn excerpt(self, text: String, max: Int) -> String {
+    self.parse(text).excerpt(max)
+  }
+
+  // The text written again, the same way everywhere.
+  fn format(self, text: String) -> String {
+    self.parse(text).markdown()
+  }
+
+  // The text as a tree, to look through and to change.
+  fn parse(self, text: String) -> Document {
+    self.document(text, self.visitor())
+  }
+
+  @html(text)
+  fn parse_trusted(self, text: String) -> Document {
+    self.document(text, self.author())
+  }
+
+  // ---- inner steps
+
+  private fn visitor(self) -> Int {
+    self.raw_html == Escape ? 0 : 1
+  }
+
+  private fn author(self) -> Int {
+    self.filter_tags ? 3 : 2
+  }
+
+  private fn document(self, text: String, raw: Int) -> Document {
+    let clean = markdown_read.clean(text)
+    let front = self.front_matter ? markdown_read.front_matter(clean) : markdown_read.Front()
+    let lines = clean.slice(0, front.size).split("\n").len() - 1
+    let flat = self.flat(text, raw, false)
+    Document(
+      front_matter: front.text,
+      front_matter_kind: front.kind,
+      held: Held(own_settings(self), flat, markdown_tree.grow(flat, self, lines))
+    )
+  }
+
+  // The steps before the HTML.
+  private fn flat(self, text: String, raw: Int, inline: Bool) -> markdown_read.Flat {
+    let how = markdown_read.prepare(self, raw, inline)
+    var clean = markdown_read.clean(text)
+    if clean.len() > self.max_size {
+      return markdown_read.too_big(clean, how)
+    }
+    if self.front_matter and not inline {
+      clean = clean.slice(markdown_read.front_matter(clean).size, clean.len())
+    }
+    markdown_read.read(clean, self, how, inline)
+  }
+}
+
+// GitHub's Markdown, as its specification has it.
+fn github() -> Options {
+  Options(footnotes: true, alerts: true, emoji: true, heading_ids: true, math: true, filter_tags: true, nested_bold: false)
+}
+
+// CommonMark, and nothing else.
+fn commonmark() -> Options {
+  Options(tables: false, strikethrough: false, tasks: false, autolinks: false)
+}
+
+// Everything there is to write with.
+fn everything() -> Options {
+  Options(
+    footnotes: true,
+    heading_ids: true,
+    definitions: true,
+    alerts: true,
+    smart: true,
+    front_matter: true,
+    attributes: true,
+    math: true,
+    emoji: true,
+    superscript: true,
+    subscript: true,
+    highlight: true,
+    insert: true,
+    underline: true,
+    spoilers: true,
+    wikilinks: true,
+    toc_marker: "[TOC]"
+  )
+}
+
+// ================================================================ in one line
+
+@trusted(html)
+fn html(text: String) -> String {
+  Options().html(text)
+}
+
+@trusted(html)
+fn inline(text: String) -> String {
+  Options().inline(text)
+}
+
+@html(text)
+@trusted(html)
+fn trusted_html(text: String) -> String {
+  Options().trusted_html(text)
+}
+
+fn text(text: String) -> String {
+  Options().text(text)
+}
+
+fn excerpt(text: String, max: Int) -> String {
+  Options().excerpt(text, max)
+}
+
+fn format(text: String) -> String {
+  Options().format(text)
+}
+
+fn parse(text: String) -> Document {
+  Options().parse(text)
+}
+
+// A visitor's words inside your own Markdown: nothing in them is a mark.
+fn escape(text: String) -> String {
+  markdown_write.escaped(text)
+}
+
+// ================================================================ the tree
+
+enum Kind {
+  // ---- blocks
+
+  Page
+  Paragraph
+  Heading
+  Quote
+  Alert
+  BulletList
+  NumberedList
+  Item
+  CodeBlock
+  HtmlBlock
+  MathBlock
+  Divider
+  Table
+  Row
+  Cell
+  Definitions
+  Term
+  Meaning
+  Footnote
+
+  // ---- in a sentence
+
+  Text
+  Bold
+  Italic
+  Strike
+  Superscript
+  Subscript
+  Highlight
+  Inserted
+  Underlined
+  Spoiler
+  Link
+  Image
+  Code
+  Math
+  HtmlTag
+  FootnoteRef
+  SoftBreak
+  HardBreak
+
+  // ---- yours
+
+  Raw
+  Group
+}
+
+// HTML or an address that the program vouched for. Only this file makes one.
+private type Vouched {
+  text: String = ""
+}
+
+type Node {
+  kind: Kind
+  text: String = ""
+  children: List[Node] = []
+
+  url: String = ""             // Link, Image
+  title: String = ""           // Link, Image, Alert
+  level: Int = 1               // Heading
+  language: String = ""        // CodeBlock: all after the ```
+  start: Int = 1               // NumberedList
+  loose: Bool = false          // the lists and Meaning: paragraphs inside
+  checked: Bool? = none        // Item: its box, when it has one
+  align: String = ""           // Cell: left, center, right
+  header: Bool = false         // Row
+  wide: Bool = false           // Math: on a line of its own
+
+  id: String = ""              // Heading, Link, Image
+  classes: List[String] = []
+  attributes: Map[String, String] = {}
+
+  line: Int = 0                // where a block starts, from 1
+  vouched: Vouched = Vouched()
+
+  // Its words, without marks; an image's are the ones that stand for it.
+  fn plain(self) -> String {
+    markdown_tree.words(self)
+  }
+}
+
+// HTML of your own as a node: it goes in the page as it is.
+@html(html)
+fn raw(html: String) -> Node {
+  Node(kind: Raw, vouched: Vouched(html))
+}
+
+// Several nodes in the place of one; without any, the node goes away.
+fn group(nodes: List[Node]) -> Node {
+  Node(kind: Group, children: nodes)
+}
+
+fn words(text: String) -> Node {
+  Node(kind: Text, text: text)
+}
+
+// The node, whose HTML or address is this one, written by the program: it
+// isn't looked at again.
+@html(text)
+fn vouch(node: Node, text: String) -> Node {
+  var n = node
+  n.vouched = Vouched(text)
+  n
+}
+
+fn is_vouched(node: Node, text: String) -> Bool {
+  node.vouched.text == text and text != ""
+}
+
+// What the program vouched for, in a memory of its own.
+fn own_word(node: Node) -> Vouched {
+  Vouched(own(node.vouched.text))
+}
+
+@trusted(html)
+fn html_of(node: Node) -> String {
+  node.vouched.text
+}
+
+// ================================================================ a document
+
+private type Held {
+  set: Options
+  flat: markdown_read.Flat
+  root: Node
+  changed: Bool = false
+}
+
+type Document {
+  front_matter: String
+  front_matter_kind: String         // yaml, toml or nothing
+  held: Held
+
+  @trusted(html)
+  fn html(self) -> String {
+    markdown_read.write(self.flat())
+  }
+
+  fn text(self) -> String {
+    let f = self.flat()
+    markdown_read.words_of(f, 0, f.blocks[f.blocks.len() - markdown_flat.FOOT])
+  }
+
+  // The first words of its paragraphs, `max` characters at most.
+  fn excerpt(self, max: Int) -> String {
+    markdown_read.excerpt(self.flat(), max, self.held.set.excerpt_end)
+  }
+
+  fn markdown(self) -> String {
+    let front = self.front_matter_kind == "toml" ? "+++" : "---"
+    let body = markdown_write.document(self.held.root, self.held.set)
+    self.front_matter_kind == "" ? body : "{front}\n{self.front_matter}{front}\n\n{body}"
+  }
+
+  // ---- looking
+
+  fn root(self) -> Node {
+    own_tree(self.held.root)
+  }
+
+  // Every node of a kind, in the order of the text.
+  fn nodes(self, kind: Kind) -> List[Node] {
+    markdown_tree.collect(self.held.root, kind)
+  }
+
+  fn links(self) -> List[Node] {
+    self.nodes(Link)
+  }
+
+  fn images(self) -> List[Node] {
+    self.nodes(Image)
+  }
+
+  // Each heading's level, id and words.
+  fn headings(self) -> List[markdown_read.Title] {
+    markdown_read.titles(self.flat())
+  }
+
+  // The headings as lists of links. They need `heading_ids`.
+  @trusted(html)
+  fn toc(self) -> String {
+    markdown_read.contents(self.flat(), self.held.set.toc_from, self.held.set.toc_to)
+  }
+
+  // ---- changing: each gives a new document
+
+  // `change` gets every node, the inner ones first, and gives the one that
+  // goes in its place.
+  fn map(self, change: fn(Node) -> Node) -> Document {
+    self.with_own(markdown_tree.map(self.held.root, change))
+  }
+
+  // The same, for one kind of node: a renderer of your own.
+  fn render(self, kind: Kind, change: fn(Node) -> Node) -> Document {
+    self.map(fn(n) => n.kind == kind ? change(n) : n)
+  }
+
+  // Only the nodes that `keep` says yes to.
+  fn filter(self, keep: fn(Node) -> Bool) -> Document {
+    self.map(fn(n) => n.kind == Page or keep(n) ? n : group([]))
+  }
+
+  // A new address for each link.
+  fn with_links(self, change: fn(String) -> String) -> Document {
+    self.render(Link, fn(n) => with_url(n, change(n.url)))
+  }
+
+  fn with_images(self, change: fn(String) -> String) -> Document {
+    self.render(Image, fn(n) => with_url(n, change(n.url)))
+  }
+
+  fn with_root(self, root: Node) -> Document {
+    self.with_own(own_tree(root))
+  }
+
+  private fn with_own(self, root: Node) -> Document {
+    let nothing = markdown_read.Flat("", [], [], markdown_read.Prepared([], ""))
+    Document(own(self.front_matter), self.front_matter_kind, Held(own_settings(self.held.set), nothing, root, true))
+  }
+
+  private fn flat(self) -> markdown_read.Flat {
+    self.held.changed ? markdown_tree.lower(self.held.root, self.held.set) : self.held.flat
+  }
+}
+
+private fn with_url(node: Node, url: String) -> Node {
+  var n = node
+  n.url = url
+  n
+}

@@ -1,0 +1,136 @@
+/*
+  markdown_own.bx: copies that share no memory with the first one. An inner
+  part of the markdown package: use `import markdown`.
+
+  BinX 0.1.0 frees a big value on another core, and that isn't safe while a
+  part of it (a text, a list, even an enum) is still used here: the program
+  stops with "a memory error inside C code". So a document shares nothing
+  with the nodes and settings it was made from, nor with those it gives. When
+  BinX has fixed that, this file can go, and each call with it.
+*/
+
+import markdown
+
+fn own(text: String) -> String {
+  text == "" ? "" : "{text}"
+}
+
+fn own_list(all: List[String]) -> List[String] {
+  var out: List[String] = []
+  for text in all {
+    out.push(own(text))
+  }
+  out
+}
+
+fn own_map(all: Map[String, String]) -> Map[String, String] {
+  var out: Map[String, String] = {}
+  for key in all.keys() {
+    out[own(key)] = own(all[key] ?? "")
+  }
+  out
+}
+
+fn own_settings(from: markdown.Options) -> markdown.Options {
+  var set = from
+  set.toc_marker = own(from.toc_marker)
+  set.references = own_map(from.references)
+  set.raw_html = from.raw_html == markdown.Escape ? markdown.Escape : markdown.Remove
+  set.schemes = own_list(from.schemes)
+  set.image_schemes = own_list(from.image_schemes)
+  set.allowed_attributes = own_list(from.allowed_attributes)
+  set.soft_break = own(from.soft_break)
+  set.code_class = own(from.code_class)
+  set.id_prefix = own(from.id_prefix)
+  set.link_rel = own(from.link_rel)
+  set.away_rel = own(from.away_rel)
+  set.away_target = own(from.away_target)
+  set.anchor_text = own(from.anchor_text)
+  set.back_text = own(from.back_text)
+  set.back_label = own(from.back_label)
+  set.quotes = own_list(from.quotes)
+  set.alert_titles = own_map(from.alert_titles)
+  set.excerpt_end = own(from.excerpt_end)
+  set
+}
+
+// A node without its children.
+fn own_node(n: markdown.Node) -> markdown.Node {
+  var node = markdown.Node(
+    kind: own_kind(n.kind),
+    text: own(n.text),
+    url: own(n.url),
+    title: own(n.title),
+    level: n.level,
+    language: own(n.language),
+    start: n.start,
+    loose: n.loose,
+    align: own(n.align),
+    header: n.header,
+    wide: n.wide,
+    id: own(n.id),
+    classes: own_list(n.classes),
+    attributes: own_map(n.attributes),
+    line: n.line,
+    vouched: markdown.own_word(n)
+  )
+  match n.checked {
+    some(ticked) -> node.checked = ticked
+    none -> {}
+  }
+  node
+}
+
+fn own_tree(n: markdown.Node) -> markdown.Node {
+  var node = own_node(n)
+  var children: List[markdown.Node] = []
+  for child in n.children {
+    children.push(own_tree(child))
+  }
+  node.children = children
+  node
+}
+
+private fn own_kind(kind: markdown.Kind) -> markdown.Kind {
+  match kind {
+    Page -> markdown.Page
+    Paragraph -> markdown.Paragraph
+    Heading -> markdown.Heading
+    Quote -> markdown.Quote
+    Alert -> markdown.Alert
+    BulletList -> markdown.BulletList
+    NumberedList -> markdown.NumberedList
+    Item -> markdown.Item
+    CodeBlock -> markdown.CodeBlock
+    HtmlBlock -> markdown.HtmlBlock
+    MathBlock -> markdown.MathBlock
+    Divider -> markdown.Divider
+    Table -> markdown.Table
+    Row -> markdown.Row
+    Cell -> markdown.Cell
+    Definitions -> markdown.Definitions
+    Term -> markdown.Term
+    Meaning -> markdown.Meaning
+    Footnote -> markdown.Footnote
+    Text -> markdown.Text
+    Bold -> markdown.Bold
+    Italic -> markdown.Italic
+    Strike -> markdown.Strike
+    Superscript -> markdown.Superscript
+    Subscript -> markdown.Subscript
+    Highlight -> markdown.Highlight
+    Inserted -> markdown.Inserted
+    Underlined -> markdown.Underlined
+    Spoiler -> markdown.Spoiler
+    Link -> markdown.Link
+    Image -> markdown.Image
+    Code -> markdown.Code
+    Math -> markdown.Math
+    HtmlTag -> markdown.HtmlTag
+    FootnoteRef -> markdown.FootnoteRef
+    SoftBreak -> markdown.SoftBreak
+    HardBreak -> markdown.HardBreak
+    Raw -> markdown.Raw
+    Group -> markdown.Group
+  }
+}

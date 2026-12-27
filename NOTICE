@@ -1,0 +1,31 @@
+markdown, a BinX package
+Copyright 2026 Israel Pereira and the BinX contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It was written from the CommonMark specification 0.31.2
+(https://spec.commonmark.org/0.31.2/) and GitHub's (https://github.github.com/gfm/).
+No code was copied from another Markdown library.
+
+testdata/ holds files that others wrote, unchanged, for the tests only:
+
+- commonmark/spec.txt: the CommonMark specification 0.31.2, Copyright (C)
+  2014-2024 John MacFarlane, under the Creative Commons CC-BY-SA 4.0 license
+  (https://creativecommons.org/licenses/by-sa/4.0/). See commonmark/LICENSE.
+- gfm/spec.txt: the GitHub Flavored Markdown specification 0.29, made from the
+  one above by GitHub, Inc., under the same license.
+- cmark/regression.txt and cmark/smart.txt: from cmark
+  (https://github.com/commonmark/cmark), Copyright (c) 2014 John MacFarlane,
+  under the BSD 2-Clause license. See cmark/COPYING.
+- gfm/extensions.txt and gfm/regression.txt: from cmark-gfm
+  (https://github.com/github/cmark-gfm), under the same license. See
+  gfm/COPYING.
+
+markdown_tables.bx was written by tools/tables.py from:
+
+- the Unicode Character Database 17.0.0, Copyright (c) 1991-2026 Unicode,
+  Inc., under the Unicode License v3 (tools/licenses/unicode.txt);
+- the emoji names of gemoji (https://github.com/github/gemoji), Copyright (c)
+  2019 GitHub, Inc., under the MIT License (tools/licenses/gemoji.txt);
+- HTML's named characters (https://html.spec.whatwg.org/multipage/named-characters.html),
+  as Python's html.entities has them.

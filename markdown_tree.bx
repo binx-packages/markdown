@@ -1,0 +1,967 @@
+/*
+  markdown_tree.bx: blocks and pieces into a tree of nodes, and back. An
+  inner part of the markdown package: use `import markdown`.
+
+  A changed tree becomes blocks and pieces again, so one place writes all
+  HTML, and a node can't bring in what a visitor's text can't.
+
+  Contents:
+    - a tree from blocks and pieces
+    - blocks and pieces from a tree
+    - going through a tree
+*/
+
+import markdown
+import markdown_flat.{
+  A,
+  ALERT,
+  AUTO,
+  B,
+  C,
+  CELL,
+  CHAR,
+  CODE,
+  CODED,
+  D,
+  DD,
+  DEL,
+  DIRTY,
+  DL,
+  DT,
+  EM,
+  END,
+  FACE,
+  FOOT,
+  GONE,
+  HARD,
+  HEADING,
+  HTML,
+  IMAGE,
+  IMAGE_END,
+  INS,
+  ITEM,
+  KIND,
+  LAST,
+  LINE,
+  LINK,
+  LINK_END,
+  LIST,
+  MAIL,
+  MARK,
+  MATH,
+  MATHS,
+  MATHS_WIDE,
+  NAMED,
+  NOTE,
+  NOTE_REF,
+  O_DEPTH,
+  O_IMAGES,
+  O_NAMES,
+  O_RAW,
+  O_SCHEMES,
+  PARA,
+  PIECE,
+  QUOTE,
+  QUOTED,
+  ROW,
+  RULE,
+  SAFE,
+  SAFE_TAG,
+  SOFT,
+  SPOIL,
+  START,
+  STOP,
+  STRONG,
+  SUB,
+  SUP,
+  TABLE,
+  TAG,
+  TEXT,
+  UNDER,
+  WIDTH,
+  WWW,
+}
+import markdown_html.{is_safe, next_part, part_end, part_equal, utf8}
+import markdown_inlines.{AT_FIRST, AT_REFS}
+import markdown_own.{own_node, own_tree}
+import markdown_read.{Flat, Prepared, guard, id_of, prepare, with_contents, with_ids}
+import markdown_tables.{EMOJI, ENTITIES}
+import markdown_text.{line_starts, unescaped, without_tags}
+
+// ================================================================ a tree from blocks and pieces
+
+let ALERTS: List[String] = ["note", "tip", "important", "warning", "caution"]
+
+// HTML that was read from a text the program vouched for.
+@trusted(html)
+private fn vouched(html: String) -> String {
+  html
+}
+
+private fn text_of(bytes: List[Byte]) -> String {
+  bytes.to_bytes().to_string() ?? ""
+}
+
+// What `Reader` reads next.
+type Reader {
+  f: Flat
+  lines: List[Int]
+  trusted: Bool
+  set: markdown.Options
+  names: List[String]
+
+  // How many lines were cut off before the text.
+  before: Int
+
+  // The line of the text that has the byte `at`.
+  private fn line(self, at: Int) -> Int {
+    var low = 0
+    var high = self.lines.len()
+    while low < high {
+      let middle = (low + high) / 2
+      if self.lines[middle] <= at {
+        low = middle + 1
+      } else {
+        high = middle
+      }
+    }
+    low + self.before
+  }
+
+  private fn cut(self, from: Int, to: Int) -> String {
+    self.f.text.slice(from, to)
+  }
+
+  private fn plain(self, from: Int, to: Int) -> String {
+    text_of(unescaped(self.f.text, from << 32 | to, ENTITIES))
+  }
+
+  // The blocks from `from` to `to`, side by side.
+  fn blocks(self, from: Int, to: Int) -> List[markdown.Node] {
+    var out: List[markdown.Node] = []
+    var c = from
+    while c < to {
+      if self.f.blocks[c + KIND] != GONE {
+        out.push(self.block(c))
+      }
+      c = self.f.blocks[c + LAST]
+    }
+    out
+  }
+
+  // The lines of code, HTML or a formula.
+  private fn code(self, c: Int) -> String {
+    let b = self.f.blocks
+    let base = b[b.len() - FOOT]
+    var parts: List[String] = []
+    var l = base + b[c + START]
+    while l < base + b[c + END] {
+      parts.push(" ".repeat(b[l + 2]) + self.cut(b[l], b[l + 1]))
+      l += LINE
+    }
+    parts.join("")
+  }
+
+  private fn block(self, c: Int) -> markdown.Node {
+    let b = self.f.blocks
+    let kind = b[c + KIND]
+    let base = b[b.len() - FOOT]
+    var node = markdown.Node(kind: markdown.Paragraph)
+
+    if kind >= PARA and kind != TABLE {
+      let at = kind == CODE and b[c + D] > 0 ? b[c + A] : b[c + START]
+      let lines = kind == CODE or kind == HTML or kind == MATH
+      let first = lines and not (kind == CODE and b[c + D] > 0)
+      node.line = first and b[c + END] > b[c + START] ? self.line(b[base + at]) : self.line(at)
+      if kind == MATH {
+        node.line -= 1
+      }
+    } else if kind != TABLE {
+      node.children = self.blocks(c + WIDTH, b[c + LAST])
+      node.line = node.children.len() > 0 ? node.children[0].line : 0
+    }
+
+    if kind == PARA {
+      node.children = self.sentence(c)
+    } else if kind == HEADING {
+      node.kind = markdown.Heading
+      node.level = b[c + A]
+      node.children = self.sentence(c)
+      node = self.with_attributes(node, b[c + C], b[c + D])
+      let id = id_of(self.f, c)
+      node.id = id.slice(id == "" ? 0 : self.set.id_prefix.len(), id.len())
+    } else if kind == QUOTE {
+      node.kind = markdown.Quote
+    } else if kind == ALERT {
+      node.kind = markdown.Alert
+      node.text = ALERTS[b[c + A] - 1]
+      node.title = self.cut(b[c + B], b[c + C])
+    } else if kind == LIST {
+      let numbered = b[c + A] == 46 or b[c + A] == 41
+      node.kind = numbered ? markdown.NumberedList : markdown.BulletList
+      node.start = numbered ? b[c + B] : 1
+      node.loose = b[c + C] > 0
+    } else if kind == ITEM {
+      node.kind = markdown.Item
+      let box = b[c + B]
+      if box > 0 {
+        node.checked = box == 2
+      }
+    } else if kind == CODE {
+      node.kind = markdown.CodeBlock
+      node.text = self.code(c)
+      node.language = self.plain(b[c + A], b[c + B])
+    } else if kind == HTML {
+      node.kind = markdown.HtmlBlock
+      node.text = self.code(c)
+      if self.trusted {
+        node = markdown.vouch(node, vouched(node.text))
+      }
+    } else if kind == RULE {
+      node.kind = markdown.Divider
+    } else if kind == TABLE {
+      node.kind = markdown.Table
+      var r = c + WIDTH
+      while r < b[c + LAST] {
+        node.children.push(self.row(r))
+        r = b[r + LAST]
+      }
+      node.line = node.children[0].line
+    } else if kind == DL {
+      node.kind = markdown.Definitions
+    } else if kind == DT {
+      node.kind = markdown.Term
+      node.children = self.sentence(c)
+    } else if kind == DD {
+      node.kind = markdown.Meaning
+      node.loose = b[c + C] > 0
+    } else if kind == NOTE {
+      node.kind = markdown.Footnote
+      node.text = self.cut(b[c + B], b[c + C])
+    } else if kind == MATH {
+      node.kind = markdown.MathBlock
+      node.text = self.code(c)
+    } else if kind == SAFE {
+      // The table of contents, known by its marker.
+      node = markdown.raw(vouched(self.cut(b[c + START], b[c + END])))
+      node.text = self.set.toc_marker
+    }
+    node
+  }
+
+  private fn row(self, c: Int) -> markdown.Node {
+    let b = self.f.blocks
+    var cells: List[markdown.Node] = []
+    var k = c + WIDTH
+    while k < b[c + LAST] {
+      let align = match b[k + A] {
+        1 -> "left"
+        2 -> "center"
+        3 -> "right"
+        _ -> ""
+      }
+      cells.push(markdown.Node(kind: markdown.Cell, children: self.sentence(k), align: align, line: self.line(b[k + START])))
+      k += WIDTH
+    }
+    markdown.Node(kind: markdown.Row, children: cells, header: b[c + A] == 1, line: self.line(b[c + START]))
+  }
+
+  // The pieces of block `c`.
+  private fn sentence(self, c: Int) -> List[markdown.Node] {
+    let p = self.f.pieces
+    let first = p[p.len() - AT_FIRST]
+    self.pieces(p[first + c / WIDTH], 0, self.f.blocks[c + KIND] == CELL).nodes
+  }
+
+  /*
+    The nodes from piece `at` to the end of what they're in. Past `depth`
+    parts inside each other, the marks are left out and their text stays, so
+    a hostile text can't make a tree too deep to walk.
+  */
+  private fn pieces(self, at: Int, depth: Int, cell: Bool) -> Pieces {
+    let p = self.f.pieces
+    let o = self.f.how.numbers
+    let refs = p[p.len() - AT_REFS]
+    let limit = o[O_DEPTH]
+    var nodes: List[markdown.Node] = []
+    var text: List[String] = []
+
+    // How many parts are open whose marks are left out.
+    var flat = 0
+    var i = at
+    while true {
+      let kind = p[i]
+      let pa = p[i + 1]
+      let pb = p[i + 2]
+      i += PIECE
+
+      // ---- text, which may come in many pieces
+
+      if kind == TEXT or kind == DIRTY {
+        text.push(self.cut(pa, pb))
+        continue
+      } else if kind == CHAR {
+        text.push(letter(pa))
+        continue
+      } else if kind == NAMED {
+        text.push(ENTITIES.slice(pa, pb))
+        continue
+      } else if kind == FACE {
+        text.push(EMOJI.slice(pa, pb))
+        continue
+      } else if kind == QUOTED {
+        text.push(self.set.quotes.len() > pa ? self.set.quotes[pa] : "")
+        continue
+      }
+
+      let ends = kind == LINK_END or kind == IMAGE_END or (kind >= EM and kind < SAFE_TAG and kind % 2 == 1)
+      let starts = kind == LINK or kind == IMAGE or (kind >= EM and kind < SAFE_TAG and kind % 2 == 0)
+      if starts and depth >= limit {
+        flat++
+        continue
+      }
+      if ends and flat > 0 {
+        flat--
+        continue
+      }
+      if kind == 0 {
+        continue
+      }
+      if text.len() > 0 {
+        let whole = text.join("")
+        if whole != "" {
+          nodes.push(markdown.Node(kind: markdown.Text, text: whole))
+        }
+        text = []
+      }
+      if ends or kind == STOP {
+        break
+      }
+
+      // ---- everything else
+
+      var node = markdown.Node(kind: markdown.SoftBreak)
+      if starts {
+        let inner = self.pieces(i, depth + 1, cell)
+        i = inner.next
+        node.children = inner.nodes
+        if kind == LINK or kind == IMAGE {
+          let r = refs + pa
+          node.kind = kind == LINK ? markdown.Link : markdown.Image
+          node.url = self.plain(p[r], p[r + 1])
+          node.title = self.plain(p[r + 2], p[r + 3])
+          node = self.with_attributes(node, p[r + 4], p[r + 5])
+          node = self.with_trust(node)
+        } else {
+          node.kind = marked_kind((kind - EM) / 2)
+        }
+      } else if kind == HARD {
+        node.kind = markdown.HardBreak
+      } else if kind == CODED {
+        node.kind = markdown.Code
+        node.text = one_line(self.cut(pa, pb), cell, " ")
+      } else if kind == TAG {
+        node.kind = markdown.HtmlTag
+        node.text = one_line(self.cut(pa, pb), cell, "\n")
+        if self.trusted {
+          node = markdown.vouch(node, vouched(node.text))
+        }
+      } else if kind == AUTO or kind == MAIL or kind == WWW {
+        let words = self.cut(pa, pb)
+        node.kind = markdown.Link
+        node.children = [markdown.Node(kind: markdown.Text, text: words)]
+        node.url = (kind == MAIL ? "mailto:" : kind == WWW ? "http://" : "") + words
+        node = self.with_trust(node)
+      } else if kind == NOTE_REF {
+        node.kind = markdown.FootnoteRef
+        node.text = self.cut(self.f.blocks[pa + B], self.f.blocks[pa + C])
+      } else if kind == MATHS or kind == MATHS_WIDE {
+        node.kind = markdown.Math
+        node.wide = kind == MATHS_WIDE
+        node.text = cell ? self.cut(pa, pb).replace("\\|", "|") : self.cut(pa, pb)
+      }
+      nodes.push(node)
+    }
+    Pieces(nodes, i)
+  }
+
+  private fn with_trust(self, node: markdown.Node) -> markdown.Node {
+    self.trusted ? markdown.vouch(node, vouched(node.url)) : node
+  }
+
+  // `{#id .class key="value"}`, without what a visitor may not set.
+  private fn with_attributes(self, before: markdown.Node, from: Int, to: Int) -> markdown.Node {
+    var node = before
+    let s = self.f.text
+    var at = next_part(s, from, to, 46)
+    while at < to {
+      node.classes.push(self.plain(at + 1, part_end(s, at, to)))
+      at = next_part(s, part_end(s, at, to), to, 46)
+    }
+    at = next_part(s, from, to, 35)
+    if at < to {
+      node.id = self.plain(at + 1, part_end(s, at, to))
+    }
+    at = from
+    while at < to {
+      let end = part_end(s, at, to)
+      let equal = part_equal(s, at, end)
+      if equal > 0 {
+        let name = s.slice(at, equal).lower()
+        let quoted = end - equal > 2 and (s.byte(equal + 1) == 34 or s.byte(equal + 1) == 39)
+        if self.trusted or name.starts_with("data-") or name.starts_with("aria-") or self.names.contains(name) {
+          node.attributes[name] = self.plain(equal + (quoted ? 2 : 1), quoted ? end - 1 : end)
+        }
+      }
+      at = end + 1
+    }
+    node
+  }
+}
+
+private type Pieces {
+  nodes: List[markdown.Node]
+  next: Int
+}
+
+// The kinds with a mark on each side, in the order of the pieces.
+private fn marked_kind(n: Int) -> markdown.Kind {
+  match n {
+    0 -> markdown.Italic
+    1 -> markdown.Bold
+    2 -> markdown.Strike
+    3 -> markdown.Subscript
+    4 -> markdown.Superscript
+    5 -> markdown.Highlight
+    6 -> markdown.Inserted
+    7 -> markdown.Underlined
+    _ -> markdown.Spoiler
+  }
+}
+
+// A character by its number.
+private fn letter(c: Int) -> String {
+  var out: List[Byte] = []
+  var q = utf8(c)
+  while q > 0 {
+    out.push(q & 255)
+    q = q >> 8
+  }
+  text_of(out)
+}
+
+// A text over several lines, without the spaces that start them.
+private fn one_line(text: String, cell: Bool, gap: String) -> String {
+  let s = cell ? text.replace("\\|", "|") : text
+  if not s.contains("\n") {
+    return s
+  }
+  var parts: List[String] = []
+  for line in s.split("\n") {
+    var from = 0
+    while parts.len() > 0 and from < line.len() and (line.byte(from) == 32 or line.byte(from) == 9) {
+      from++
+    }
+    parts.push(line.slice(from, line.len()))
+  }
+  parts.join(gap)
+}
+
+// The whole text as one node.
+fn grow(f: Flat, set: markdown.Options, before: Int) -> markdown.Node {
+  let r = Reader(
+    f: f,
+    lines: line_starts(f.text),
+    trusted: f.how.numbers[O_RAW] > 1,
+    set: set,
+    names: set.allowed_attributes,
+    before: before
+  )
+  markdown.Node(kind: markdown.Page, children: r.blocks(0, f.blocks[f.blocks.len() - FOOT]), line: 1)
+}
+
+// ================================================================ blocks and pieces from a tree
+
+// Attributes that can run a script or change where something leads.
+let UNSAFE: List[String] = ["style", "href", "src", "srcset", "srcdoc", "action", "formaction", "background", "poster", "ping", "data"]
+
+fn is_inline(kind: markdown.Kind) -> Bool {
+  match kind {
+    Text -> true
+    Bold -> true
+    Italic -> true
+    Strike -> true
+    Superscript -> true
+    Subscript -> true
+    Highlight -> true
+    Inserted -> true
+    Underlined -> true
+    Spoiler -> true
+    Link -> true
+    Image -> true
+    Code -> true
+    Math -> true
+    HtmlTag -> true
+    FootnoteRef -> true
+    SoftBreak -> true
+    HardBreak -> true
+    _ -> false
+  }
+}
+
+private type Writer {
+  set: markdown.Options
+  how: Prepared
+
+  // The texts, one after the other, as bytes: sharing the tree's own texts
+  // isn't safe while BinX frees a big list on another core.
+  bytes: List[Byte] = []
+  at: Int = 0
+  blocks: List[Int] = []
+  lines: List[Int] = []
+  pieces: List[Int] = []
+  refs: List[Int] = []
+  first: List[Int] = []
+
+  // Each footnote's block, by its name, and the pieces that name one.
+  notes: Map[String, Int] = {}
+  waiting: List[Int] = []
+  names: List[String] = []
+  in_cell: Bool = false
+
+  // Adds a text; it starts at `at - text.len()`.
+  private var fn add(self, text: String) {
+    self.bytes.append(text.to_bytes())
+    self.at += text.len()
+  }
+
+  private var fn open(self, kind: Int, a: Int, b: Int, c: Int, d: Int) {
+    self.first.push(self.pieces.len())
+    let me = self.blocks.len()
+    for x in [kind, 0, 0, me + WIDTH, a, b, c, d] {
+      self.blocks.push(x)
+    }
+  }
+
+  private var fn all(self, nodes: List[markdown.Node]) {
+    // Words without a paragraph around them get one.
+    var words: List[markdown.Node] = []
+    for n in nodes {
+      if is_inline(n.kind) {
+        words.push(n)
+        continue
+      }
+      if words.len() > 0 {
+        self.block(markdown.Node(kind: markdown.Paragraph, children: words))
+        words = []
+      }
+      self.block(n)
+    }
+    if words.len() > 0 {
+      self.block(markdown.Node(kind: markdown.Paragraph, children: words))
+    }
+  }
+
+  // A block that holds others.
+  private var fn holder(self, kind: Int, n: markdown.Node, a: Int, b: Int, c: Int) {
+    let me = self.blocks.len()
+    self.open(kind, a, b, c, 0)
+    self.all(n.children)
+    self.blocks[me + LAST] = self.blocks.len()
+  }
+
+  private var fn sentence(self, kind: Int, n: markdown.Node, a: Int, b: Int, c: Int, d: Int) {
+    self.open(kind, a, b, c, d)
+    self.inlines(n.children)
+    self.piece(STOP, 0, 0)
+  }
+
+  // Code, HTML or a formula, as one line.
+  private var fn code(self, kind: Int, n: markdown.Node, a: Int, b: Int, d: Int) {
+    let me = self.blocks.len()
+    self.open(kind, a, b, 0, d)
+    self.blocks[me + START] = self.lines.len()
+    self.add(n.text)
+    if n.text != "" {
+      self.lines.push(self.at - n.text.len())
+      self.lines.push(self.at)
+      self.lines.push(0)
+    }
+    self.blocks[me + END] = self.lines.len()
+  }
+
+  // The program's own HTML.
+  private var fn safe(self, html: String) {
+    let me = self.blocks.len()
+    self.open(SAFE, 0, 0, 0, 0)
+    self.add(html)
+    self.blocks[me + START] = self.at - html.len()
+    self.blocks[me + END] = self.at
+  }
+
+  var fn block(self, n: markdown.Node) {
+    match n.kind {
+      Page -> self.all(n.children)
+      Group -> self.all(n.children)
+      Paragraph -> self.sentence(PARA, n, 0, 0, 0, 0)
+      Heading -> {
+        let braces = attributes(n, true, self.set)
+        self.add(braces)
+        self.sentence(HEADING, n, n.level < 1 ? 1 : n.level > 6 ? 6 : n.level, 0, self.at - braces.len(), self.at)
+      }
+      Quote -> self.holder(QUOTE, n, 0, 0, 0)
+      Alert -> {
+        self.add(n.title)
+        self.holder(ALERT, n, (ALERTS.find(n.text) ?? 0) + 1, self.at - n.title.len(), self.at)
+      }
+      BulletList -> self.items(n, 45)
+      NumberedList -> self.items(n, 46)
+      Item -> self.items(markdown.Node(kind: markdown.BulletList, children: [n]), 45)
+      CodeBlock -> {
+        let language = guard(n.language, false)
+        self.add(language)
+        self.code(CODE, n, self.at - language.len(), self.at, 12)
+      }
+      HtmlBlock -> {
+        if markdown.is_vouched(n, n.text) {
+          self.safe(self.set.filter_tags ? text_of(without_tags(n.text)) : n.text)
+        } else {
+          self.code(HTML, n, 6, 0, 0)
+        }
+      }
+      MathBlock -> self.code(MATH, n, 0, 0, 0)
+      Divider -> self.open(RULE, 0, 0, 0, 0)
+      Table -> self.table(n)
+      Row -> self.table(markdown.Node(kind: markdown.Table, children: [n]))
+      Cell -> self.sentence(PARA, n, 0, 0, 0, 0)
+      Definitions -> self.definitions(n)
+      Term -> self.definitions(markdown.Node(kind: markdown.Definitions, children: [n]))
+      Meaning -> self.definitions(markdown.Node(kind: markdown.Definitions, children: [n]))
+      Footnote -> {
+        self.notes[n.text] = self.blocks.len()
+        self.add(n.text)
+        self.holder(NOTE, n, 0, self.at - n.text.len(), self.at)
+      }
+      Raw -> {
+        if n.text != "" and n.text == self.set.toc_marker {
+          // `with_contents` finds it, and writes the headings as they are now.
+          let me = self.blocks.len()
+          self.sentence(PARA, n, 0, 0, 0, 0)
+          self.add(n.text)
+          self.blocks[me + START] = self.at - n.text.len()
+          self.blocks[me + END] = self.at
+        } else {
+          self.safe(markdown.html_of(n))
+        }
+      }
+      _ -> self.sentence(PARA, markdown.Node(kind: markdown.Paragraph, children: [n]), 0, 0, 0, 0)
+    }
+  }
+
+  private var fn items(self, n: markdown.Node, mark: Int) {
+    let me = self.blocks.len()
+    self.open(LIST, mark, n.start, n.loose ? 1 : 0, 0)
+    for item in n.children {
+      let box = match item.checked {
+        some(ticked) -> ticked ? 2 : 1
+        none -> 0
+      }
+      // Whatever isn't an item becomes one.
+      let one = item.kind == markdown.Item ? item : markdown.Node(kind: markdown.Item, children: [item])
+      self.holder(ITEM, one, 0, box, 0)
+    }
+    self.blocks[me + LAST] = self.blocks.len()
+  }
+
+  private var fn definitions(self, n: markdown.Node) {
+    let me = self.blocks.len()
+    self.open(DL, 0, 0, 0, 0)
+    for part in n.children {
+      if part.kind == markdown.Term {
+        self.sentence(DT, part, 0, 0, 0, 0)
+      } else {
+        let one = part.kind == markdown.Meaning ? part : markdown.Node(kind: markdown.Meaning, children: [part])
+        self.holder(DD, one, 0, 0, one.loose ? 1 : 0)
+      }
+    }
+    self.blocks[me + LAST] = self.blocks.len()
+  }
+
+  // The first row is the header, and says how each column is aligned.
+  private var fn table(self, n: markdown.Node) {
+    if n.children.len() == 0 {
+      return
+    }
+    let me = self.blocks.len()
+    let wide = n.children[0].children.len()
+    self.open(TABLE, wide, 0, 0, 0)
+    self.blocks[me + START] = self.lines.len()
+    for cell in n.children[0].children {
+      self.lines.push(side(cell.align))
+    }
+    self.blocks[me + END] = self.lines.len()
+
+    var head = 1
+    for row in n.children {
+      let r = self.blocks.len()
+      self.open(ROW, head, 0, 0, 0)
+      var k = 0
+      self.in_cell = true
+      for cell in row.children {
+        if k < wide {
+          self.sentence(CELL, cell, side(n.children[0].children[k].align), head, 0, 0)
+          k++
+        }
+      }
+      self.in_cell = false
+      self.blocks[r + B] = k
+      self.blocks[r + LAST] = self.blocks.len()
+      head = 0
+    }
+    self.blocks[me + LAST] = self.blocks.len()
+  }
+
+  private var fn piece(self, kind: Int, a: Int, b: Int) {
+    self.pieces.push(kind)
+    self.pieces.push(a)
+    self.pieces.push(b)
+  }
+
+  private var fn words(self, kind: Int, text: String) {
+    self.add(text)
+    self.piece(kind, self.at - text.len(), self.at)
+  }
+
+  private var fn inlines(self, nodes: List[markdown.Node]) {
+    for n in nodes {
+      self.inline(n)
+    }
+  }
+
+  // A part with a mark on each side.
+  private var fn marked(self, kind: Int, n: markdown.Node) {
+    self.piece(kind, 0, 0)
+    self.inlines(n.children)
+    self.piece(kind + 1, 0, 0)
+  }
+
+  private var fn inline(self, n: markdown.Node) {
+    match n.kind {
+      Text -> self.words(DIRTY, n.text)
+      Bold -> self.marked(STRONG, n)
+      Italic -> self.marked(EM, n)
+      Strike -> self.marked(DEL, n)
+      Superscript -> self.marked(SUP, n)
+      Subscript -> self.marked(SUB, n)
+      Highlight -> self.marked(MARK, n)
+      Inserted -> self.marked(INS, n)
+      Underlined -> self.marked(UNDER, n)
+      Spoiler -> self.marked(SPOIL, n)
+      Link -> self.link(LINK, n, O_SCHEMES)
+      Image -> self.link(IMAGE, n, O_IMAGES)
+      // In a table's cell, `\\|` is read as `|`.
+      Code -> self.words(CODED, self.in_cell ? n.text.replace("|", "\\|") : n.text)
+      Math -> self.words(n.wide ? MATHS_WIDE : MATHS, self.in_cell ? n.text.replace("|", "\\|") : n.text)
+      HtmlTag -> {
+        if markdown.is_vouched(n, n.text) {
+          self.words(SAFE_TAG, self.set.filter_tags ? text_of(without_tags(n.text)) : n.text)
+        } else {
+          self.words(TAG, n.text)
+        }
+      }
+      Raw -> self.words(SAFE_TAG, markdown.html_of(n))
+      FootnoteRef -> {
+        self.waiting.push(self.pieces.len())
+        self.names.push(n.text)
+        self.words(DIRTY, "[^{n.text}]")
+      }
+      SoftBreak -> self.piece(SOFT, 0, 0)
+      HardBreak -> self.piece(HARD, 0, 0)
+      CodeBlock -> self.words(CODED, n.text)
+      _ -> self.inlines(n.children)
+    }
+  }
+
+  private var fn link(self, kind: Int, n: markdown.Node, schemes: Int) {
+    let r = self.refs.len()
+    let o = self.how.numbers
+    if markdown.is_vouched(n, n.url) or is_safe(n.url, 0, n.url.len(), false, o, o[schemes], ENTITIES) {
+      let url = guard(n.url, false)
+      self.add(url)
+      self.refs.push(self.at - url.len())
+      self.refs.push(self.at)
+    } else {
+      self.refs.push(-1)
+      self.refs.push(-1)
+    }
+    let title = guard(n.title, false)
+    self.add(title)
+    self.refs.push(self.at - title.len())
+    self.refs.push(self.at)
+    let braces = attributes(n, false, self.set)
+    self.add(braces)
+    self.refs.push(self.at - braces.len())
+    self.refs.push(self.at)
+
+    let me = self.pieces.len()
+    self.piece(kind, r, 0)
+    self.inlines(n.children)
+    self.piece(kind + 1, r, me)
+    self.pieces[me + 2] = self.pieces.len() - PIECE
+  }
+
+  // The lists as `html` wants them.
+  fn done(self) -> Flat {
+    var p = self.pieces
+    var k = 0
+    for at in self.waiting {
+      if self.notes.has(self.names[k]) {
+        p[at] = NOTE_REF
+        p[at + 1] = self.notes[self.names[k]] ?? 0
+      }
+      k++
+    }
+
+    let at_refs = p.len()
+    for x in self.refs {
+      p.push(x)
+    }
+    let at_first = p.len()
+    for x in self.first {
+      p.push(x)
+    }
+    let at_end = p.len()
+    p.push(at_refs)
+    p.push(at_first)
+    p.push(at_end)
+
+    var b = self.blocks
+    let at_lines = b.len()
+    for x in self.lines {
+      b.push(x)
+    }
+    let at_blanks = b.len()
+    b.push(at_lines)
+    b.push(at_blanks)
+    b.push(at_blanks)
+
+    // Addresses and attributes were looked at already: here, all are good.
+    var o = self.how.numbers
+    o[O_SCHEMES] = o.len()
+    o[O_IMAGES] = o.len()
+    o[O_NAMES] = o.len()
+    o.push(-1)
+    with_contents(with_ids(Flat(text_of(self.bytes), b, p, Prepared(o, self.how.words)), self.set, true), self.set)
+  }
+}
+
+private fn side(align: String) -> Int {
+  match align {
+    "left" -> 1
+    "center" -> 2
+    "right" -> 3
+    _ -> 0
+  }
+}
+
+// Is it a name that can stand in a tag, and one that can't do harm?
+private fn is_harmless(name: String, set: markdown.Options) -> Bool {
+  for k in 0..name.len() {
+    let b = name.byte(k)
+    if not ((b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 45 or b == 95) {
+      return false
+    }
+  }
+  let small = name.lower()
+  name != "" and (set.allowed_attributes.contains(small) or not (small.starts_with("on") or UNSAFE.contains(small)))
+}
+
+// A node's id, classes and attributes, as between braces.
+fn attributes(n: markdown.Node, with_id: Bool, set: markdown.Options) -> String {
+  var parts: List[String] = []
+  if n.id != "" {
+    parts.push("#" + guard(n.id.replace(" ", "-"), true))
+  }
+  for class in n.classes {
+    for one in class.split(" ") {
+      if one != "" {
+        parts.push("." + guard(one, true))
+      }
+    }
+  }
+  for name in n.attributes.keys() {
+    if is_harmless(name, set) {
+      parts.push("{name}=\"{guard(n.attributes[name] ?? "", true)}\"")
+    }
+  }
+  parts.join(" ")
+}
+
+// A tree as blocks and pieces.
+fn lower(root: markdown.Node, set: markdown.Options) -> Flat {
+  // A tree may hold footnotes and alerts whatever the settings say.
+  var all = set
+  all.footnotes = true
+  all.alerts = true
+  var w = Writer(set: set, how: prepare(all, set.raw_html == markdown.Escape ? 0 : 1, false))
+  w.block(root)
+  w.done()
+}
+
+// ================================================================ going through a tree
+
+// The tree with `change` called on each node, the inner ones first. A group
+// that comes back gives its nodes to the one it's in.
+fn map(n: markdown.Node, change: fn(markdown.Node) -> markdown.Node) -> markdown.Node {
+  var node = own_node(n)
+  if n.children.len() > 0 {
+    var children: List[markdown.Node] = []
+    for child in n.children {
+      let one = map(child, change)
+      if one.kind == markdown.Group {
+        for inner in one.children {
+          children.push(inner)
+        }
+      } else {
+        children.push(one)
+      }
+    }
+    node.children = children
+  }
+  change(node)
+}
+
+// Every node of a kind, in the order of the text.
+fn collect(n: markdown.Node, kind: markdown.Kind) -> List[markdown.Node] {
+  var out: List[markdown.Node] = []
+  if n.kind == kind {
+    out.push(own_tree(n))
+  }
+  for child in n.children {
+    for one in collect(child, kind) {
+      out.push(one)
+    }
+  }
+  out
+}
+
+// A node's words, without marks.
+fn words(n: markdown.Node) -> String {
+  match n.kind {
+    Text -> n.text
+    Code -> n.text
+    Math -> n.text
+    CodeBlock -> n.text
+    MathBlock -> n.text
+    SoftBreak -> " "
+    HardBreak -> "\n"
+    _ -> {
+      var parts: List[String] = []
+      for child in n.children {
+        parts.push(words(child))
+      }
+      let inline = n.children.len() == 0 or is_inline(n.children[0].kind)
+      parts.join(n.kind == markdown.Row ? "\t" : inline ? "" : "\n")
+    }
+  }
+}

@@ -1,0 +1,603 @@
+/*
+  markdown_write.bx: a tree as Markdown again, the same way everywhere. An
+  inner part of the markdown package: use `import markdown`.
+
+  Contents:
+    - words: what needs a `\`
+    - a sentence
+    - blocks
+*/
+
+import markdown
+import markdown_inlines.{entity_end, is_punct}
+import markdown_read.{write}
+import markdown_tables.{FOLD, PUNCT}
+import markdown_text.{guarded, slug}
+import markdown_tree.{attributes, is_inline, lower}
+
+// ================================================================ words: what needs a `\`
+
+private fn is_word(b: Int) -> Bool {
+  (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b > 127
+}
+
+private fn is_space(b: Int) -> Bool {
+  b == 32 or b == 9 or b == 10
+}
+
+// Does `word`, in small letters, stand at `i`?
+private fn same(s: String, i: Int, word: String) -> Bool {
+  if i + word.len() > s.len() {
+    return false
+  }
+  for k in 0..word.len() {
+    let b = s.byte(i + k)
+    if (b >= 65 and b <= 90 ? b + 32 : b) != word.byte(k) {
+      return false
+    }
+  }
+  true
+}
+
+/*
+  Would the byte at `i` be read as a mark? Too many `\` only cost beauty, a
+  missing one changes the text, so in doubt it's yes. `before` is the byte
+  before the text, `after` the one after it, 0 for a line's start or end.
+*/
+private fn needs_slash(s: String, i: Int, set: markdown.Options, before: Int, after: Int, linked: Bool) -> Bool {
+  let b = s.byte(i)
+  let left = i > 0 ? s.byte(i - 1) : before
+  let right = i + 1 < s.len() ? s.byte(i + 1) : after
+  match b {
+    92 -> right == 0 or is_punct(right)
+    96 -> true
+    42 -> not ((left == 32 or left == 0) and right == 32) or left == 0
+    95 -> not (is_word(left) and is_word(right) and left < 128 and right < 128)
+    91 -> true
+    93 -> linked
+    33 -> right == 91 or right == 0
+    60 -> not is_space(right) and not (right >= 48 and right <= 57)
+    38 -> right == 0 or right == 35 or is_word(right) and entity_end(s, i, s.len()) > 0 or i + 40 > s.len() and is_word(right)
+    126 -> set.strikethrough or set.subscript
+    94 -> set.superscript
+    61 -> set.highlight and (left == 61 or right == 61)
+    43 -> set.insert and (left == 43 or right == 43)
+    124 -> set.spoilers and (left == 124 or right == 124)
+    36 -> set.math
+    123 -> set.attributes
+    34 -> set.smart
+    39 -> set.smart
+    45 -> set.smart and (left == 45 or right == 45)
+    46 -> (set.smart and (left == 46 or right == 46)) or (set.autolinks and i >= 3 and same(s, i - 3, "www"))
+    58 -> (set.emoji and (is_word(right) or right == 43 or right == 45 or right == 0)) or (set.autolinks and (right == 47 or right == 0))
+    64 -> set.autolinks
+    _ -> false
+  }
+}
+
+// A text's marks as text. Its line breaks and the spaces at its ends would
+// go away, so they're written by their number.
+private fn slashed(s: String, set: markdown.Options, before: Int, after: Int, linked: Bool) -> String {
+  var parts: List[String] = []
+  var from = 0
+  for i in 0..s.len() {
+    let b = s.byte(i)
+    let edge = (i == 0 and before == 0) or (i + 1 == s.len() and after == 0) or (i > 0 and s.byte(i - 1) == 10)
+    if b == 10 or (edge and (b == 32 or b == 9)) {
+      parts.push(s.slice(from, i))
+      parts.push("&#{b};")
+      from = i + 1
+    } else if needs_slash(s, i, set, before, after, linked) {
+      parts.push(s.slice(from, i))
+      parts.push("\\")
+      from = i
+    }
+  }
+  parts.push(s.slice(from, s.len()))
+  parts.join("")
+}
+
+// Every mark of a text with a `\`, for Markdown with any settings.
+fn escaped(text: String) -> String {
+  var out: List[Byte] = []
+  for i in 0..text.len() {
+    let b = text.byte(i)
+    if b == 10 or b == 13 {
+      out.push(32)
+      continue
+    }
+    if is_punct(b) {
+      out.push(92)
+    }
+    out.push(b)
+  }
+  out.to_bytes().to_string() ?? ""
+}
+
+/*
+  What a line can't start with, or it would be another block: `# `, `- `,
+  `1. `, `>`, a line of `=`, a table's line of `-` and `|`, and so on.
+*/
+private fn safe_start(line: String, first: Bool, set: markdown.Options) -> String {
+  if line == "" {
+    return line
+  }
+  let b = line.byte(0)
+  let next = line.len() > 1 ? line.byte(1) : 32
+  if b == 62 or b == 35 or (b == 58 and set.definitions and is_space(next)) {
+    return "\\" + line
+  }
+  if (b == 43 or b == 45) and is_space(next) {
+    return "\\" + line
+  }
+  if (b == 126 and same(line, 0, "~~~")) or (b == 43 and same(line, 0, "+++")) {
+    return "\\" + line
+  }
+
+  // `1.` and `1)`; another number can't cut a paragraph.
+  var k = 0
+  while k < line.len() and line.byte(k) >= 48 and line.byte(k) <= 57 {
+    k++
+  }
+  if k > 0 and k < 10 and (first or line.slice(0, k) == "1") and k < line.len() and (line.byte(k) == 46 or line.byte(k) == 41) {
+    let after = k + 1 < line.len() ? line.byte(k + 1) : 32
+    return is_space(after) ? line.slice(0, k) + "\\" + line.slice(k, line.len()) : line
+  }
+
+  // Lines of only `=`, or of only `-`, `|`, `:` and spaces
+  for i in 0..line.len() {
+    let c = line.byte(i)
+    let under = b == 61 ? c == 61 : c == 45 or c == 124 or c == 58
+    if not (under or is_space(c)) {
+      return line
+    }
+  }
+  "\\" + line
+}
+
+// ================================================================ a sentence
+
+// What an address needs: `<...>` when it has a space or its parentheses
+// don't match.
+private fn address(url: String) -> String {
+  var open = 0
+  var bare = url != "" and url.byte(0) != 60
+  for i in 0..url.len() {
+    let b = url.byte(i)
+    if b <= 32 or b == 127 or b == 92 {
+      bare = false
+    }
+    open += b == 40 ? 1 : b == 41 ? -1 : 0
+    if open < 0 or open > 8 {
+      bare = false
+    }
+  }
+  let safe = (guarded(url, false).to_bytes().to_string() ?? "").replace("\n", "%0A")
+  bare and open == 0 ? safe : "<{safe.replace("<", "\\<").replace(">", "\\>")}>"
+}
+
+private fn titled(title: String) -> String {
+  if title == "" {
+    return ""
+  }
+  let safe = guarded(title, false).to_bytes().to_string() ?? ""
+  " \"{safe.replace("\"", "\\\"").replace("\n", "&#10;")}\""
+}
+
+// A run of one character longer than any in the text, and `least` or more.
+private fn fence(text: String, mark: Int, least: Int) -> String {
+  var longest = least - 1
+  var run = 0
+  for i in 0..text.len() {
+    run = text.byte(i) == mark ? run + 1 : 0
+    longest = run > longest ? run : longest
+  }
+  (mark == 96 ? "`" : "~").repeat(longest + 1)
+}
+
+private fn code(text: String) -> String {
+  let ticks = fence(text, 96, 1)
+  if text == "" {
+    return ""
+  }
+  let first = text.byte(0)
+  let last = text.byte(text.len() - 1)
+  let gap = first == 96 or last == 96 or (first == 32 and last == 32 and text.trim() != "")
+  gap ? "{ticks} {text} {ticks}" : "{ticks}{text}{ticks}"
+}
+
+// `<https://montreal.ca>`, for a link whose words are its address.
+private fn bare_link(n: markdown.Node) -> String {
+  if n.title != "" or n.id != "" or n.classes.len() + n.attributes.keys().len() > 0 {
+    return ""
+  }
+  if n.children.len() != 1 or n.children[0].kind != markdown.Text {
+    return ""
+  }
+  let words = n.children[0].text
+  for i in 0..words.len() {
+    let b = words.byte(i)
+    if b <= 32 or b == 60 or b == 62 or b == 92 {
+      return ""
+    }
+  }
+  if n.url == words and markdown.commonmark().parse("<{words}>").links().len() == 1 {
+    return "<{words}>"
+  }
+  let mail = n.url == "mailto:" + words and markdown.commonmark().parse("<{words}>").links().len() == 1
+  mail ? "<{words}>" : ""
+}
+
+private type Sentence {
+  set: markdown.Options
+  in_cell: Bool
+  linked: Bool = false
+
+  // Next to another `*`: italics with `*` too, and bold with `__`.
+  only_stars: Bool = false
+  bold_lines: Bool = false
+
+  // Or a `*` and a `_` in turns, by how deep the part is.
+  turns: Bool = false
+  depth: Int = 0
+
+  // The nodes one after the other; `before` and `after` are the bytes
+  // around them, 0 for a line's start or end.
+  fn text(self, nodes: List[markdown.Node], before: Int, after: Int) -> String {
+    var parts: List[String] = []
+    var last = before
+    for i in 0..nodes.len() {
+      let next = i + 1 < nodes.len() ? first_byte(nodes[i + 1]) : after
+      let one = self.node(nodes[i], last, next)
+      if one != "" {
+        parts.push(one)
+        last = nodes[i].kind == markdown.SoftBreak or nodes[i].kind == markdown.HardBreak ? 0 : one.byte(one.len() - 1)
+      }
+    }
+    parts.join("")
+  }
+
+  // Are there other stars right next to its own? `***a** b*` can be read in
+  // two ways, `_**a** b_` in one. And would a `_` work there?
+  private fn crowded(self, n: markdown.Node, before: Int, after: Int) -> Bool {
+    let count = n.children.len()
+    let stars = (
+      before == 42
+      or after == 42
+      or (count > 0 and (first_byte(n.children[0]) == 42 or first_byte(n.children[count - 1]) == 42))
+    )
+    stars and not (is_word(before) or is_word(after) or before == 95 or after == 95)
+  }
+
+  private fn marked(self, n: markdown.Node, mark: String) -> String {
+    let b = mark.byte(0)
+    let part = Sentence(self.set, self.in_cell, self.linked, self.only_stars, self.bold_lines, self.turns, self.depth + 1)
+    let inner = part.text(n.children, b, b)
+    inner == "" ? "" : mark + inner + mark
+  }
+
+  private fn node(self, n: markdown.Node, before: Int, after: Int) -> String {
+    let cell = self.in_cell
+    match n.kind {
+      Text -> {
+        var set = self.set
+        set.spoilers = set.spoilers and not cell
+        let s = slashed(n.text, set, before, after, self.linked)
+        cell ? s.replace("|", "\\|") : s
+      }
+      Italic -> {
+        let odd = self.depth % 2 == (self.only_stars ? 0 : 1)
+        let line = self.crowded(n, before, after) and (self.turns ? odd : not self.only_stars)
+        self.marked(n, line ? "_" : "*")
+      }
+      Bold -> {
+        let odd = self.depth % 2 == (self.only_stars ? 0 : 1)
+        let line = not self.set.underline and self.crowded(n, before, after) and (self.turns ? odd : self.bold_lines)
+        self.marked(n, line ? "__" : "**")
+      }
+      Underlined -> self.marked(n, "__")
+      Strike -> self.marked(n, "~~")
+      Subscript -> self.marked(n, "~")
+      Superscript -> self.marked(n, "^")
+      Highlight -> self.marked(n, "==")
+      Inserted -> self.marked(n, "++")
+      Spoiler -> self.marked(n, cell ? "\\|\\|" : "||")
+      Code -> cell ? code(n.text).replace("|", "\\|") : code(n.text)
+      Math -> {
+        let mark = n.wide ? "$$" : "$"
+        mark + (cell ? n.text.replace("|", "\\|") : n.text) + mark
+      }
+      Link -> self.link(n)
+      Image -> "!" + self.link(n)
+      HtmlTag -> cell ? n.text.replace("|", "\\|") : n.text
+      Raw -> markdown.html_of(n)
+      FootnoteRef -> "[^{n.text}]"
+      SoftBreak -> cell ? " " : "\n"
+      HardBreak -> cell ? " " : "\\\n"
+      _ -> self.text(n.children, before, after)
+    }
+  }
+
+  private fn link(self, n: markdown.Node) -> String {
+    let bare = n.kind == markdown.Link ? bare_link(n) : ""
+    if bare != "" {
+      return self.in_cell ? bare.replace("|", "\\|") : bare
+    }
+    var inner = self
+    inner.linked = true
+    let braces = self.set.attributes ? attributes(n, true, self.set) : ""
+    let target = address(n.url) + titled(n.title)
+    let words = inner.text(n.children, 91, 93)
+    let whole = self.in_cell ? target.replace("|", "\\|") : target
+    "[{words}]({whole})" + (braces == "" ? "" : "\{{braces}\}")
+  }
+}
+
+// The byte that a node's Markdown starts with; `[` stands for any mark.
+private fn first_byte(n: markdown.Node) -> Int {
+  match n.kind {
+    Text -> n.text == "" ? 91 : n.text.byte(0)
+    SoftBreak -> 0
+    HardBreak -> 92
+    Image -> 33
+    Italic -> 42
+    Bold -> 42
+    _ -> 91
+  }
+}
+
+// ================================================================ blocks
+
+private type Page {
+  set: markdown.Options
+
+  private fn sentence(self, nodes: List[markdown.Node], in_cell: Bool) -> String {
+    var how = Sentence(set: self.set, in_cell: in_cell)
+    let text = how.text(nodes, 0, 0)
+    if not (text.contains("***") or text.contains("*_") or text.contains("_*")) {
+      return text
+    }
+
+    // Many marks in a row can be read in more ways than one: the first way
+    // of writing them that gives the same sentence.
+    for way in 0..6 {
+      how.only_stars = way % 2 == 1
+      how.bold_lines = way > 1
+      how.turns = way > 3
+      let one = how.text(nodes, 0, 0)
+      if self.reads_as(one, nodes) {
+        return one
+      }
+    }
+    text
+  }
+
+  // Does the text give these nodes again?
+  private fn reads_as(self, text: String, nodes: List[markdown.Node]) -> Bool {
+    let want = lower(markdown.Node(kind: markdown.Paragraph, children: nodes), self.set)
+    write(want) == "<p>{self.set.inline(text)}</p>\n"
+  }
+
+  private fn paragraph(self, nodes: List[markdown.Node]) -> String {
+    var lines: List[String] = []
+    for line in self.sentence(nodes, false).split("\n") {
+      lines.push(safe_start(line, lines.len() == 0, self.set))
+    }
+    lines.join("\n")
+  }
+
+  // Blocks one after the other, with an empty line between them unless
+  // they're in a `tight` list. `item` is on for the first one of an item.
+  fn blocks(self, all: List[markdown.Node], tight: Bool, item: Bool) -> String {
+    let nodes = wrapped(all)
+    var parts: List[String] = []
+    var other = false
+    for i in 0..nodes.len() {
+      let n = nodes[i]
+      let list = n.kind == markdown.BulletList or n.kind == markdown.NumberedList
+
+      // Two lists in a row need marks of two kinds.
+      other = list and i > 0 and nodes[i - 1].kind == n.kind ? not other : false
+      let one = n.kind == markdown.Divider and i == 0 ? (item ? "___" : "***") : self.block(n, other)
+      if one != "" {
+        parts.push(one)
+      }
+    }
+    parts.join(tight ? "\n" : "\n\n")
+  }
+
+  private fn block(self, n: markdown.Node, other: Bool) -> String {
+    match n.kind {
+      Page -> self.blocks(n.children, false, false)
+      Group -> self.blocks(n.children, false, false)
+      Paragraph -> self.paragraph(n.children)
+      Heading -> self.heading(n)
+      Quote -> indented(self.blocks(n.children, false, false), "> ", "> ")
+      Alert -> {
+        let title = n.title == "" ? "" : " " + n.title
+        let body = self.blocks(n.children, false, false)
+        indented("[!{n.text.upper()}]{title}" + (body == "" ? "" : "\n" + body), "> ", "> ")
+      }
+      BulletList -> self.list(n, other)
+      NumberedList -> self.list(n, other)
+      Item -> self.list(markdown.Node(kind: markdown.BulletList, children: [n]), other)
+      CodeBlock -> {
+        let tilde = n.language.contains("`")
+        let marks = fence(n.text, tilde ? 126 : 96, 3)
+        let language = guarded(n.language, false).to_bytes().to_string() ?? ""
+        "{marks}{language}\n{lined(n.text)}{marks}"
+      }
+      MathBlock -> "$$\n{lined(n.text)}$$"
+      HtmlBlock -> without_end(n.text)
+      Raw -> n.text != "" and n.text == self.set.toc_marker ? n.text : without_end(markdown.html_of(n))
+      Divider -> "---"
+      Table -> self.table(n)
+      Definitions -> self.definitions(n)
+      Footnote -> {
+        let body = self.blocks(n.children, false, false)
+        "[^{n.text}]: " + indented(body, "", "    ")
+      }
+      _ -> self.paragraph(n.kind == markdown.Term or n.kind == markdown.Meaning ? n.children : [n])
+    }
+  }
+
+  private fn heading(self, n: markdown.Node) -> String {
+    var words = self.sentence(n.children, false)
+    let named = n.id != "" and not is_own_id(n)
+    let braces = self.set.attributes and (named or n.classes.len() > 0 or n.attributes.keys().len() > 0)
+    let end = braces ? " \{{attributes(n, true, self.set)}\}" : ""
+    if words.contains("\n") {
+      let line = n.level == 1 ? "===" : "---"
+      return self.paragraph(n.children) + end + "\n" + line
+    }
+    if words.ends_with("#") {
+      words = words.slice(0, words.len() - 1) + "\\#"
+    }
+    "#".repeat(n.level) + (words + end == "" ? "" : " " + words + end)
+  }
+
+  private fn list(self, n: markdown.Node, other: Bool) -> String {
+    var parts: List[String] = []
+    var number = n.start
+    for item in n.children {
+      let mark = n.kind == markdown.NumberedList ? "{number}{other ? ")" : "."}" : other ? "*" : "-"
+      number += number < 999_999_999 ? 1 : 0
+      let box = match item.checked {
+        some(ticked) -> ticked ? "[x] " : "[ ] "
+        none -> ""
+      }
+      let body = box + self.blocks(item.kind == markdown.Item ? item.children : [item], not n.loose, true)
+      if body == "" {
+        parts.push(mark)
+        continue
+      }
+      // `- - -` would be a line across the page.
+      let whole = indented(body, mark + " ", " ".repeat(mark.len() + 1))
+      let line = whole.split("\n")[0]
+      let rule = n.kind == markdown.BulletList and line.len() > 4 and line.replace(mark, "").trim() == ""
+      parts.push(rule ? "+" + whole.slice(1, whole.len()) : whole)
+    }
+    parts.join(n.loose ? "\n\n" : "\n")
+  }
+
+  private fn definitions(self, n: markdown.Node) -> String {
+    var parts: List[String] = []
+    for i in 0..n.children.len() {
+      let part = n.children[i]
+      if part.kind == markdown.Term {
+        parts.push((i > 0 and n.children[i - 1].kind != markdown.Term ? "\n" : "") + self.paragraph(part.children))
+      } else {
+        let body = self.blocks(part.kind == markdown.Meaning ? part.children : [part], not part.loose, true)
+        parts.push((part.loose ? "\n" : "") + indented(body, ": ", "  "))
+      }
+    }
+    parts.join("\n")
+  }
+
+  // Columns are as wide as their widest cell, `table_width` at most.
+  private fn table(self, n: markdown.Node) -> String {
+    var rows: List[List[String]] = []
+    var widths: List[Int] = []
+    for row in n.children {
+      var cells: List[String] = []
+      for cell in row.children {
+        let text = self.sentence(cell.children, true)
+        let size = characters(text)
+        if rows.len() == 0 {
+          widths.push(size > 3 ? size : 3)
+        } else if cells.len() < widths.len() and size > widths[cells.len()] {
+          widths[cells.len()] = size
+        }
+        cells.push(text)
+      }
+      rows.push(cells)
+    }
+
+    var lines: List[String] = []
+    for r in 0..rows.len() {
+      var line = "|"
+      for k in 0..rows[r].len() {
+        let wide = k < widths.len() and widths[k] <= self.set.table_width ? widths[k] : 3
+        line += " " + rows[r][k].pad_right(wide, " ") + " |"
+      }
+      lines.push(line)
+      if r == 0 {
+        lines.push(self.under(n.children[0], widths))
+      }
+    }
+    lines.join("\n")
+  }
+
+  // The line under a table's header.
+  private fn under(self, header: markdown.Node, widths: List[Int]) -> String {
+    var line = "|"
+    for k in 0..header.children.len() {
+      let wide = widths[k] <= self.set.table_width ? widths[k] : 3
+      let align = header.children[k].align
+      let left = align == "left" or align == "center" ? ":" : "-"
+      let right = align == "right" or align == "center" ? ":" : "-"
+      line += " " + left + "-".repeat(wide - 2) + right + " |"
+    }
+    line
+  }
+}
+
+// Words without a paragraph around them get one.
+private fn wrapped(nodes: List[markdown.Node]) -> List[markdown.Node] {
+  var out: List[markdown.Node] = []
+  var words: List[markdown.Node] = []
+  for n in nodes {
+    if is_inline(n.kind) {
+      words.push(n)
+      continue
+    }
+    if words.len() > 0 {
+      out.push(markdown.Node(kind: markdown.Paragraph, children: words))
+      words = []
+    }
+    out.push(n)
+  }
+  if words.len() > 0 {
+    out.push(markdown.Node(kind: markdown.Paragraph, children: words))
+  }
+  out
+}
+
+// Is this the id that the heading's words give it anyway?
+private fn is_own_id(n: markdown.Node) -> Bool {
+  let own = slug(n.plain(), PUNCT, FOLD).to_bytes().to_string() ?? ""
+  n.id == own or n.id.starts_with(own + "-")
+}
+
+private fn characters(s: String) -> Int {
+  var n = 0
+  for i in 0..s.len() {
+    n += s.byte(i) & 0xC0 == 0x80 ? 0 : 1
+  }
+  n
+}
+
+private fn lined(text: String) -> String {
+  text == "" or text.ends_with("\n") ? text : text + "\n"
+}
+
+private fn without_end(text: String) -> String {
+  text.ends_with("\n") ? text.slice(0, text.len() - 1) : text
+}
+
+// A text whose first line starts with `first`, and the others with `next`;
+// an empty line has no spaces at its end.
+private fn indented(text: String, first: String, next: String) -> String {
+  var parts: List[String] = []
+  let empty = next.trim()
+  for line in text.split("\n") {
+    let mark = parts.len() == 0 ? first : next
+    parts.push(line == "" ? (parts.len() == 0 ? first.trim() : empty) : mark + line)
+  }
+  parts.join("\n")
+}
+
+fn document(root: markdown.Node, set: markdown.Options) -> String {
+  let text = Page(set).blocks([root], false, false)
+  text == "" ? "" : text + "\n"
+}

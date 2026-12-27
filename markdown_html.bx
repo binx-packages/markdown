@@ -1,0 +1,1451 @@
+/*
+  markdown_html.bx: blocks and pieces into HTML. An inner part of the
+  markdown package: use `import markdown`.
+
+  `html` goes through the blocks and their pieces once. For each it lines up
+  what to write, up to six orders at a time, and one place carries them out:
+  copy a word, copy text with `<` as `&lt;`, write an address. Like `blocks`,
+  it only calculates with numbers, which is what makes it fast.
+
+  Contents:
+    - orders
+    - what's safe
+    - attributes
+    - footnotes: their order
+    - bold inside bold
+    - html
+*/
+
+import markdown_blocks.{
+  is_digit,
+  is_letter,
+  is_space,
+  skip,
+  tag_name,
+}
+import markdown_flat.{
+  A,
+  ALERT,
+  AUTO,
+  B,
+  C,
+  CELL,
+  CHAR,
+  CODE,
+  CODED,
+  D,
+  DD,
+  DIRTY,
+  DL,
+  DT,
+  EM,
+  END,
+  FACE,
+  FOOT,
+  GONE,
+  HARD,
+  HEADING,
+  HTML,
+  IMAGE,
+  IMAGE_END,
+  ITEM,
+  KIND,
+  LAST,
+  LINE,
+  LINK,
+  LINK_END,
+  LIST,
+  MAIL,
+  MATH,
+  MATHS,
+  MATHS_WIDE,
+  NAMED,
+  NOTE,
+  NOTE_REF,
+  NOTHING,
+  O_ANCHORS,
+  O_IDS,
+  O_IMAGES,
+  O_INLINE,
+  O_NAMES,
+  O_RAW,
+  O_SCHEMES,
+  O_WORDS,
+  PARA,
+  PIECE,
+  QUOTE,
+  QUOTED,
+  ROW,
+  RULE,
+  SAFE,
+  SAFE_TAG,
+  SOFT,
+  START,
+  STOP,
+  STRONG,
+  TABLE,
+  TAG,
+  TEXT,
+  WIDTH,
+  WWW,
+}
+import markdown_inlines.{
+  AT_FIRST,
+  AT_REFS,
+  entity,
+  entity_end,
+  is_punct,
+  value_end,
+}
+import markdown_words.{
+  W_A,
+  W_ALERT,
+  W_ALERT_1,
+  W_ALERT_TITLE,
+  W_ALT,
+  W_AMP,
+  W_ANCHOR,
+  W_ANCHOR_END,
+  W_APOS,
+  W_ARROW,
+  W_AWAY_MORE,
+  W_A_END,
+  W_BACK,
+  W_BACK_CLASS,
+  W_BACK_END,
+  W_BACK_LABEL,
+  W_BACK_SUP,
+  W_BACK_WORDS,
+  W_BOX,
+  W_BREAK,
+  W_CLASS,
+  W_CLOSE,
+  W_CLOSE_LINE,
+  W_CODE,
+  W_CODE_END,
+  W_DD,
+  W_DD_END,
+  W_DL,
+  W_DL_END,
+  W_DT,
+  W_DT_END,
+  W_EM,
+  W_FN,
+  W_FNREF,
+  W_GT,
+  W_H,
+  W_HREF,
+  W_HTTP,
+  W_H_END,
+  W_ID,
+  W_IMG,
+  W_LANGUAGE,
+  W_LEFT,
+  W_LI,
+  W_LINK_MORE,
+  W_LI_END,
+  W_LT,
+  W_MAILTO,
+  W_MATH,
+  W_MATH_END,
+  W_NAME_1,
+  W_NOTE,
+  W_NOTES,
+  W_NOTES_END,
+  W_OL,
+  W_OL_END,
+  W_OL_START,
+  W_P,
+  W_PRE,
+  W_PREFIX,
+  W_PRE_END,
+  W_PRE_LANG,
+  W_P_END,
+  W_QUOT,
+  W_QUOTE,
+  W_QUOTED,
+  W_QUOTE_1,
+  W_QUOTE_END,
+  W_REF,
+  W_REF_END,
+  W_REF_ID,
+  W_REF_NUMBER,
+  W_RULE,
+  W_SLASH,
+  W_SOFT,
+  W_SPAN_END,
+  W_SPAN_MATH,
+  W_SPAN_WIDE,
+  W_SUP_END,
+  W_TABLE,
+  W_TABLE_END,
+  W_TBODY,
+  W_TBODY_END,
+  W_TD,
+  W_TD_END,
+  W_TH,
+  W_THEAD_END,
+  W_TH_END,
+  W_TITLE,
+  W_TR,
+  W_TR_END,
+  W_UL,
+  W_UL_END,
+}
+
+// ================================================================ orders
+
+/*
+  An order is one number: what to do, and two more numbers, mostly where a
+  text starts and ends. A word's number (markdown_words) is an order too.
+*/
+let RAW = 1            // the text as it is
+let ESCAPED = 2        // `<`, `>`, `&` and `"` written for HTML
+let ADDRESS = 3        // an address, its `\\` and `&name;` read
+let ADDRESS_RAW = 4    // the same, taken as it is
+let PLAIN = 5          // a title or a language: `\\` and `&name;` read
+let INSIDE = 6         // code in a sentence: a line break is a space
+let TAGS_IN = 7        // HTML in a sentence
+let TAGS_OUT = 8       // the same, written as text; also a formula
+let TAGS_BLOCK = 9     // an HTML block, without GitHub's list of bad tags
+let LETTER = 10         // a character by its number
+let LETTER_IN = 11     // the same, in an address
+let NAME = 12          // text from the table of names
+let NAME_IN = 13       // the same, in an address
+let SMILEY = 14        // text from the table of emoji
+let NUMBER = 15
+let NEW_LINE = 16      // a line break, unless there's one already
+let SPACES = 17        // so many spaces
+let WORDS_FROM = 18    // from the text of the words: a heading's id
+
+let LOW = 0x1FFFFFFF
+
+@inline
+fn order(what: Int, a: Int, b: Int) -> Int {
+  what << 58 | a << 29 | b
+}
+
+// The next of the characters that `what` can't copy as they are. All but
+// `\` have a number below 64, so one number says which ones: a bit for each.
+private fn next_stop(s: String, i: Int, end: Int, what: Int, cell: Bool) -> Int {
+  var stops = 1 << 60
+  if what != TAGS_IN and what != TAGS_BLOCK {
+    stops |= 1 << 38 | 1 << 62 | 1 << 34
+  }
+  if what != ESCAPED and what != TAGS_BLOCK {
+    stops |= 1 << 10
+  }
+  if what == ESCAPED and end - i > 32 {
+    return next_escaped(s, i, end)
+  }
+  let slash = what == PLAIN or (cell and what != ESCAPED)
+  for k in i..end {
+    let b = s.byte(k)
+    if b < 64 ? (stops >> b) & 1 == 1 : b == 92 and slash {
+      return k
+    }
+  }
+  end
+}
+
+// The same for a long text, such as code: 32 bytes at a time while there's
+// nothing to stop for, which the processor does in a few steps.
+private fn next_escaped(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k + 32 <= end {
+    var found = 0
+    for j in 0..32 {
+      let b = s.byte(k + j)
+      found |= b == 60 or b == 62 or b == 38 or b == 34 ? 1 : 0
+    }
+    if found != 0 {
+      break
+    }
+    k += 32
+  }
+  for j in k..end {
+    let b = s.byte(j)
+    if b == 60 or b == 62 or b == 38 or b == 34 {
+      return j
+    }
+  }
+  end
+}
+
+// 0 for what an address may have as it is, 1 for what is written `%20`.
+private fn address_kind(b: Int) -> Int {
+  if is_letter(b) or is_digit(b) {
+    return 0
+  }
+  b <= 32 or b > 126 or b == 34 or b == 60 or b == 62 or b == 91 or b == 92 or b == 93 or b == 94 or b == 96 or (b >= 123 and b <= 125) ? 1 : 0
+}
+
+// A number between 0 and 15 as a hex digit.
+private fn hex(n: Int) -> Int {
+  n < 10 ? n + 48 : n + 55
+}
+
+// A character's bytes in UTF-8, the first one lowest.
+fn utf8(c: Int) -> Int {
+  if c < 0x80 {
+    c
+  } else if c < 0x800 {
+    0x80C0 | c >> 6 | (c & 63) << 8
+  } else if c < 0x10000 {
+    0x8080E0 | c >> 12 | (c >> 6 & 63) << 8 | (c & 63) << 16
+  } else {
+    0x808080F0 | c >> 18 | (c >> 12 & 63) << 8 | (c >> 6 & 63) << 16 | (c & 63) << 24
+  }
+}
+
+private fn digits(n: Int) -> Int {
+  var k = 1
+  var m = n
+  while m > 9 {
+    m /= 10
+    k++
+  }
+  k
+}
+
+private fn power(n: Int) -> Int {
+  var x = 1
+  for k in 0..n {
+    x *= 10
+  }
+  x
+}
+
+// ================================================================ what's safe
+
+// A name as one number, small letters and capitals the same.
+fn name_number(s: String, from: Int, to: Int) -> Int {
+  var h = 7
+  for k in from..to {
+    let b = s.byte(k)
+    let x = (h ^ (b >= 65 and b <= 90 ? b + 32 : b)) *% 0x2545F4914F6CDD1D
+    h = x ^ (x >> 32 & 0xFFFFFFFF)
+  }
+  h
+}
+
+// Is it in the list that starts at `list`?
+private fn listed(o: List[Int], list: Int, number: Int) -> Bool {
+  if o[list] < 0 {
+    return true
+  }
+  for k in list + 1..list + 1 + o[list] {
+    if o[k] == number {
+      return true
+    }
+  }
+  false
+}
+
+/*
+  May a visitor's address go in a page? One without a scheme leads
+  somewhere on the web, and one with a scheme has to have it on the list:
+  `https`, not `javascript`. `\\` and `&name;` are read first, as `written`
+  says, because the browser gets the address without them; anything odd
+  before the `:`, such as a line break, makes a scheme that isn't listed.
+  A list of -1 names lets everything through, and an address that starts
+  at -1 is one that was taken away before.
+*/
+fn is_safe(s: String, from: Int, to: Int, written: Bool, o: List[Int], list: Int, names: String) -> Bool {
+  if from < 0 or o[list] < 0 {
+    return from >= 0
+  }
+  var i = from
+  var h = 7
+  while i < to {
+    var c = s.byte(i)
+    var next = i + 1
+    if written and c == 92 and next < to and is_punct(s.byte(next)) {
+      c = s.byte(next)
+      next++
+    } else if written and c == 38 {
+      let after = entity_end(s, i, to)
+      let value = after > 0 ? entity(s, i, after, names) : 0
+      if value != 0 {
+        c = value > 0 ? value : names.byte(-value)
+        next = after
+      }
+    }
+    if c == 58 {
+      return listed(o, list, h)
+    }
+    if c == 47 or c == 63 or c == 35 {
+      return true
+    }
+    let x = (h ^ (c >= 65 and c <= 90 ? c + 32 : c)) *% 0x2545F4914F6CDD1D
+    h = x ^ (x >> 32 & 0xFFFFFFFF)
+    i = next
+  }
+  true
+}
+
+// Does the address lead to another site? `https://...` and `//...` do.
+private fn is_away(s: String, from: Int, to: Int) -> Bool {
+  for k in from..to - 1 {
+    let b = s.byte(k)
+    if b == 47 {
+      return s.byte(k + 1) == 47
+    }
+    if not (is_letter(b) or b == 58) {
+      return false
+    }
+  }
+  false
+}
+
+// The tags that GitHub writes as text even where HTML is allowed: title,
+// textarea, style, xmp, iframe, noembed, noframes, script and plaintext.
+fn is_filtered(s: String, i: Int, end: Int) -> Bool {
+  let from = i + 1 < end and s.byte(i + 1) == 47 ? i + 2 : i + 1
+  var to = from
+  while to < end and is_letter(s.byte(to)) {
+    to++
+  }
+  if to == end or not (is_space(s.byte(to)) or s.byte(to) == 62 or s.byte(to) == 47) {
+    return false
+  }
+  match tag_name(s, from, to) {
+    337986309 -> true
+    88330633290049 -> true
+    324113157 -> true
+    99152 -> true
+    9769063237 -> true
+    978266104132 -> true
+    62610188063059 -> true
+    20456182804 -> true
+    4556454808802836 -> true
+    _ -> false
+  }
+}
+
+// ================================================================ attributes
+
+/*
+  `{#id .class key=value key="a value"}`: the braces' text is read one part
+  at a time, each up to the next space outside quotes.
+*/
+fn part_end(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  var quote = 0
+  while k < end {
+    let b = s.byte(k)
+    if b == 92 and k + 1 < end {
+      k++
+    } else if quote != 0 {
+      quote = b == quote ? 0 : quote
+    } else if b == 34 or b == 39 {
+      quote = b
+    } else if b == 32 or b == 9 {
+      break
+    }
+    k++
+  }
+  k
+}
+
+// Where the next part starts that begins with `sign`, or `end`.
+fn next_part(s: String, i: Int, end: Int, sign: Int) -> Int {
+  var k = skip(s, i, end)
+  while k < end and s.byte(k) != sign {
+    k = skip(s, part_end(s, k, end), end)
+  }
+  k
+}
+
+// The `=` of a part `key=value`, or 0.
+fn part_equal(s: String, i: Int, end: Int) -> Int {
+  var k = i
+  while k < end and (is_letter(s.byte(k)) or is_digit(s.byte(k)) or s.byte(k) == 45 or s.byte(k) == 95) {
+    k++
+  }
+  k > i and k < end and s.byte(k) == 61 ? k : 0
+}
+
+// `data` and `aria` as `name_number` gives them.
+let DATA = -5733705357328954656
+let ARIA = 7707492720190688037
+
+// May a visitor's text set this attribute?
+private fn is_allowed(s: String, from: Int, to: Int, o: List[Int]) -> Bool {
+  if to - from > 5 and s.byte(from + 4) == 45 {
+    // `data-...` and `aria-...`
+    let head = name_number(s, from, from + 4)
+    return head == DATA or head == ARIA
+  }
+  listed(o, o[O_NAMES], name_number(s, from, to))
+}
+
+// Where the first word of a code block's language ends.
+private fn word_end(s: String, from: Int, to: Int) -> Int {
+  for k in from..to {
+    if s.byte(k) == 32 or s.byte(k) == 9 {
+      return k
+    }
+  }
+  to
+}
+
+// Does the text between `i` and `end` start with that part of `t`?
+private fn starts_with(s: String, i: Int, end: Int, t: String, from: Int, to: Int) -> Bool {
+  if end - i < to - from {
+    return false
+  }
+  for k in 0..to - from {
+    if s.byte(i + k) != t.byte(from + k) {
+      return false
+    }
+  }
+  true
+}
+
+// `1.` and `1)` are numbered lists' marks.
+private fn is_digit_mark(mark: Int) -> Bool {
+  mark == 46 or mark == 41
+}
+
+// ================================================================ footnotes: their order
+
+/*
+  Footnotes get their numbers in the order they're first named: in the text,
+  then in the footnotes themselves. Gives, for each block, how many times
+  that footnote is named and its number (2 each), then the footnotes' blocks
+  in order.
+*/
+fn notes_in_order(b: List[Int], p: List[Int]) -> List[Int] {
+  let nodes = b[b.len() - FOOT]
+  let first = p[p.len() - AT_FIRST]
+  var out: List[Int] = List.filled(nodes / WIDTH * 2, 0)
+  let base = out.len()
+
+  var c = 0
+  var limit = nodes
+  var turn = 0
+  while true {
+    if c >= limit {
+      if base + turn >= out.len() {
+        break
+      }
+      c = out[base + turn] + WIDTH
+      limit = b[out[base + turn] + LAST]
+      turn++
+      continue
+    }
+    let kind = b[c + KIND]
+    if kind == NOTE {
+      c = b[c + LAST]
+      continue
+    }
+    if kind == PARA or kind == HEADING or kind == CELL or kind == DT {
+      var i = p[first + c / WIDTH]
+      while p[i] != STOP {
+        if p[i] == NOTE_REF {
+          let at = p[i + 1] / WIDTH * 2
+          if out[at] == 0 {
+            out.push(p[i + 1])
+            out[at + 1] = out.len() - base
+          }
+          out[at] += 1
+        }
+        i += PIECE
+      }
+    }
+    c += WIDTH
+  }
+  out
+}
+
+// ================================================================ bold inside bold
+
+// GitHub writes `****Bonjour****` as bold once: a bold part whose own mark
+// is right inside another bold one goes away.
+fn flat_strong(p: List[Int]) -> List[Int] {
+  let to = p[p.len() - AT_REFS]
+  var out: List[Int] = List.filled(p.len(), 0)
+  for k in 0..p.len() {
+    out[k] = p[k]
+  }
+
+  // What each open part is: 1 for bold, 2 for bold that went away.
+  var open: List[Int] = []
+  var n = 0
+  var i = 0
+  while i < to {
+    let kind = p[i]
+    if kind == STOP {
+      n = 0
+    } else if (kind >= EM and kind < SAFE_TAG and kind % 2 == 0) or kind == LINK or kind == IMAGE {
+      var state = 0
+      if kind == STRONG {
+        state = n > 0 and open[n - 1] > 0 ? 2 : 1
+        if state == 2 {
+          out[i] = NOTHING
+        }
+      }
+      if n == open.len() {
+        open.push(state)
+      } else {
+        open[n] = state
+      }
+      n++
+    } else if (kind >= EM and kind < SAFE_TAG) or kind == LINK_END or kind == IMAGE_END {
+      n--
+      if open[n] == 2 {
+        out[i] = NOTHING
+      }
+    }
+    i += PIECE
+  }
+  out
+}
+
+// ================================================================ html
+
+// What `html` was in the middle of.
+let S_NONE = 0
+let S_LINES = 1        // the lines of a code or HTML block
+let S_OPEN = 2         // the same, before the first one
+let S_LINK = 3         // a link's title and attributes
+let S_AUTO = 4         // an address by itself, before its text
+let S_CLASSES = 5      // attributes: the classes, then the rest
+let S_PARTS = 6
+let S_FILL = 7         // the cells a row left out
+let S_REF = 8          // a footnote's number in the text
+let S_REF_2 = 9
+let S_REF_3 = 10
+let S_NOTE = 11        // a footnote starts
+let S_BACK = 12        // the ways back from a footnote
+let S_BACK_2 = 13
+let S_BACK_3 = 14
+let S_BACK_4 = 15
+let S_END = 16         // the last orders, kept in y1 to y3
+
+/*
+  The HTML of a text, as bytes; the last eight say how many of them count.
+  `p` is the pieces, `notes` the footnotes in order (or nothing), `words` the
+  tags, whose places are in `o`.
+*/
+fn html(s: String, b: List[Int], p: List[Int], notes: List[Int], o: List[Int], words: String, names: String, faces: String) -> List[Byte] {
+  let nodes = b[b.len() - FOOT]
+  let lines = nodes
+  let refs = p[p.len() - AT_REFS]
+  let first = p[p.len() - AT_FIRST]
+
+  var out: List[Byte] = List.filled(s.len() + s.len() / 4 + 512, 0)
+  var k = 0
+
+  // The open blocks: their numbers.
+  var stack: List[Int] = []
+  var sp = 0
+
+  // Up to six orders.
+  var x1 = 0
+  var x2 = 0
+  var x3 = 0
+  var x4 = 0
+  var x5 = 0
+  var x6 = 0
+
+  // What comes after them, what that needs, and what to end with.
+  var step = S_NONE
+  var na = 0
+  var nb = 0
+  var nc = 0
+  var ids = false
+  var y1 = 0
+  var y2 = 0
+  var y3 = 0
+
+  // The piece to write next, -1 for none, and the block it's in.
+  var pi = -1
+  var me = 0
+  var cell = false
+  var loose = false
+
+  // Inside an image, everything is only text; the piece that started it.
+  var image = -1
+
+  // The table around a cell, a heading's id, and the footnotes so far.
+  var table = 0
+  var id_from = 0
+  var id_to = 0
+  var noted = 0
+  var backed = false
+  var ended = false
+  let base = nodes / WIDTH * 2
+  var seen: List[Int] = List.filled(notes.len() > 0 ? nodes / WIDTH : 0, 0)
+
+  var c = 0
+  var limit = nodes
+
+  while true {
+    // ---- an order
+
+    if x1 != 0 {
+      let what = x1 >> 58
+      var a = x1 >> 29 & LOW
+      let end = x1 & LOW
+
+      // What goes in a character's place, and the text left after it.
+      var now = 0
+      var rest = 0
+
+      if what == 0 {
+        let from = o[O_WORDS + end]
+        let n = o[O_WORDS + end + 1] - from
+        while out.len() < k + n {
+          out.push(0)
+        }
+        for j in 0..n {
+          out[k + j] = words.byte(from + j)
+        }
+        k += n
+      } else if what == RAW {
+        while out.len() < k + end - a {
+          out.push(0)
+        }
+        for j in 0..end - a {
+          out[k + j] = s.byte(a + j)
+        }
+        k += end - a
+      } else if what == ESCAPED {
+        // Most of what isn't plain words, so it's done right here. `<` is
+        // `&lt;`: at most six bytes for one.
+        while true {
+          let stop = next_stop(s, a, end, ESCAPED, false)
+          let n = stop - a
+          while out.len() < k + n + 6 {
+            out.push(0)
+          }
+          for j in 0..n {
+            out[k + j] = s.byte(a + j)
+          }
+          k += n
+          if stop == end {
+            break
+          }
+          let q = s.byte(stop)
+          a = stop + 1
+          out[k] = 38
+          if q == 60 or q == 62 {
+            out[k + 1] = q == 60 ? 108 : 103
+            out[k + 2] = 116
+            out[k + 3] = 59
+            k += 4
+          } else if q == 38 {
+            out[k + 1] = 97
+            out[k + 2] = 109
+            out[k + 3] = 112
+            out[k + 4] = 59
+            k += 5
+          } else {
+            out[k + 1] = 113
+            out[k + 2] = 117
+            out[k + 3] = 111
+            out[k + 4] = 116
+            out[k + 5] = 59
+            k += 6
+          }
+        }
+      } else if what >= PLAIN and what <= TAGS_BLOCK {
+        let stop = next_stop(s, a, end, what, cell)
+        while out.len() < k + stop - a + 1 {
+          out.push(0)
+        }
+        for j in 0..stop - a {
+          out[k + j] = s.byte(a + j)
+        }
+        k += stop - a
+        if stop < end {
+          let q = s.byte(stop)
+          a = stop + 1
+          if q == 10 {
+            // The spaces that start a line of a paragraph aren't its text.
+            out[k] = what == INSIDE ? 32 : 10
+            k++
+            a = skip(s, a, end)
+          } else if q == 92 {
+            if a < end and (what == PLAIN ? is_punct(s.byte(a)) : s.byte(a) == 124) {
+              now = order(ESCAPED, a, a + 1)
+              a++
+            } else {
+              out[k] = 92
+              k++
+            }
+          } else if q == 60 and (what == TAGS_IN or what == TAGS_BLOCK) and not (o[O_RAW] == 3 and is_filtered(s, stop, s.len())) {
+            out[k] = 60
+            k++
+          } else {
+            now = q == 60 ? W_LT : q == 62 ? W_GT : q == 34 ? W_QUOT : W_AMP
+            if q == 38 and what == PLAIN {
+              let after = entity_end(s, stop, end)
+              let value = after > 0 ? entity(s, stop, after, names) : 0
+              if value != 0 {
+                now = value > 0 ? order(LETTER, value, 0) : order(NAME, -value, value_end(names, -value))
+                a = after
+              }
+            }
+          }
+          if a < end {
+            rest = order(what, a, end)
+          }
+        }
+      } else if what == ADDRESS or what == ADDRESS_RAW or what == NAME_IN {
+        while out.len() < k + (end - a) * 6 {
+          out.push(0)
+        }
+        while a < end {
+          let q = what == NAME_IN ? names.byte(a) : s.byte(a)
+          a++
+          if what == ADDRESS and q == 92 and a < end and (is_punct(s.byte(a))) {
+            now = order(ADDRESS_RAW, a, a + 1)
+            a++
+            break
+          }
+          if what == ADDRESS and q == 38 {
+            let after = entity_end(s, a - 1, end)
+            let value = after > 0 ? entity(s, a - 1, after, names) : 0
+            if value != 0 {
+              now = value > 0 ? order(LETTER_IN, value, 0) : order(NAME_IN, -value, value_end(names, -value))
+              a = after
+              break
+            }
+          }
+          if q == 38 or q == 39 {
+            now = q == 38 ? W_AMP : W_APOS
+            break
+          }
+          if address_kind(q) == 0 {
+            out[k] = q
+            k++
+          } else {
+            out[k] = 37
+            out[k + 1] = hex(q >> 4)
+            out[k + 2] = hex(q & 15)
+            k += 3
+          }
+        }
+        if a < end {
+          rest = order(what, a, end)
+        }
+      } else if what == LETTER or what == LETTER_IN {
+        while out.len() < k + 12 {
+          out.push(0)
+        }
+        now = a == 60 ? W_LT : a == 62 ? W_GT : a == 38 ? W_AMP : a == 34 ? W_QUOT : a == 39 and what == LETTER_IN ? W_APOS : 0
+        if what == LETTER_IN and (a == 60 or a == 62 or a == 34) {
+          now = 0
+        }
+        var q = now == 0 ? utf8(a) : 0
+        while q > 0 {
+          let e = q & 255
+          if what == LETTER or address_kind(e) == 0 {
+            out[k] = e
+            k++
+          } else {
+            out[k] = 37
+            out[k + 1] = hex(e >> 4)
+            out[k + 2] = hex(e & 15)
+            k += 3
+          }
+          q = q >> 8
+        }
+      } else if what == NAME or what == SMILEY or what == WORDS_FROM {
+        while out.len() < k + end - a {
+          out.push(0)
+        }
+        for j in a..end {
+          out[k] = what == NAME ? names.byte(j) : what == SMILEY ? faces.byte(j) : words.byte(j)
+          k++
+        }
+      } else if what == NUMBER {
+        while out.len() < k + 20 {
+          out.push(0)
+        }
+        let n = digits(end)
+        for j in 0..n {
+          out[k + j] = 48 + end / power(n - 1 - j) % 10
+        }
+        k += n
+      } else {
+        // A new line, or spaces.
+        while out.len() < k + end + 1 {
+          out.push(0)
+        }
+        if what == NEW_LINE {
+          if k > 0 and out[k - 1] != 10 {
+            out[k] = 10
+            k++
+          }
+        } else {
+          for j in 0..end {
+            out[k + j] = 32
+          }
+          k += end
+        }
+      }
+
+      if now != 0 and rest != 0 {
+        x6 = x5
+        x5 = x4
+        x4 = x3
+        x3 = x2
+        x2 = rest
+        x1 = now
+      } else if now + rest != 0 {
+        x1 = now + rest
+      } else {
+        x1 = x2
+        x2 = x3
+        x3 = x4
+        x4 = x5
+        x5 = x6
+        x6 = 0
+      }
+      continue
+    }
+
+    // ---- what comes after the last orders
+
+    if step != S_NONE {
+      if step == S_LINES {
+        if na < nb {
+          let pad = b[na + 2]
+          x1 = pad > 0 ? order(SPACES, 0, pad) : order(nc, b[na], b[na + 1])
+          x2 = pad > 0 ? order(nc, b[na], b[na + 1]) : 0
+          na += LINE
+        } else {
+          step = S_END
+        }
+      } else if step == S_OPEN {
+        x1 = W_CLOSE
+        step = S_LINES
+      } else if step == S_AUTO {
+        x1 = y1
+        x2 = y2
+        x3 = y3
+        x4 = W_A_END
+        y2 = 0
+        y3 = 0
+        step = S_NONE
+      } else if step == S_NOTE {
+        x1 = W_NOTE
+        x2 = W_PREFIX
+        x3 = W_FN
+        x4 = order(ADDRESS_RAW, b[na + B], b[na + C])
+        x5 = W_QUOTED
+        x6 = W_CLOSE_LINE
+        step = S_NONE
+      } else if step == S_LINK {
+        if p[na + 3] > p[na + 2] {
+          x1 = W_TITLE
+          x2 = order(PLAIN, p[na + 2], p[na + 3])
+          x3 = W_QUOTED
+        }
+        nb = p[na + 5]
+        na = p[na + 4]
+        nc = na
+        step = nb > na ? S_CLASSES : S_END
+        ids = true
+      } else if step == S_CLASSES {
+        // `nc` goes through the parts, from `na` to `nb`.
+        let at = next_part(s, nc, nb, 46)
+        if at < nb {
+          x1 = nc == na ? W_CLASS : order(SPACES, 0, 1)
+          x2 = order(PLAIN, at + 1, part_end(s, at, nb))
+          nc = part_end(s, at, nb)
+        } else {
+          x1 = nc == na ? 0 : W_QUOTED
+          nc = na
+          step = S_PARTS
+        }
+      } else if step == S_PARTS {
+        let at = skip(s, nc, nb)
+        if at >= nb {
+          step = S_END
+        } else {
+          let stop = part_end(s, at, nb)
+          let equal = part_equal(s, at, stop)
+          nc = stop
+          if s.byte(at) == 35 and ids {
+            x1 = W_ID
+            x2 = W_PREFIX
+            x3 = order(PLAIN, at + 1, stop)
+            x4 = W_QUOTED
+            ids = false
+          } else if equal > 0 and (o[O_RAW] > 1 or is_allowed(s, at, equal, o)) {
+            let quote = equal + 1 < stop ? s.byte(equal + 1) : 0
+            let bare = (quote == 34 or quote == 39) and stop - equal > 2 ? 1 : 0
+            x1 = order(SPACES, 0, 1)
+            x2 = order(ESCAPED, at, equal + 1)
+            x3 = W_QUOTED
+            x4 = order(PLAIN, equal + 1 + bare, stop - bare)
+            x5 = W_QUOTED
+          }
+        }
+      } else if step == S_FILL {
+        if na < nb {
+          let side = b[lines + b[table + START] + na]
+          x1 = nc == 1 ? W_TH : W_TD
+          x2 = side > 0 ? W_LEFT + side - 1 : W_CLOSE
+          x3 = side > 0 ? W_CLOSE : nc == 1 ? W_TH_END : W_TD_END
+          x4 = side > 0 ? (nc == 1 ? W_TH_END : W_TD_END) : 0
+          na++
+        } else {
+          step = S_END
+        }
+      } else if step == S_REF {
+        // A footnote's number in the text: `na` is its block.
+        x1 = W_REF_ID
+        x2 = W_PREFIX
+        x3 = W_FNREF
+        x4 = order(ADDRESS_RAW, b[na + B], b[na + C])
+        step = S_REF_2
+      } else if step == S_REF_2 {
+        let turn = seen[na / WIDTH]
+        if turn > 1 {
+          x1 = order(LETTER, 45, 0)
+          x2 = order(NUMBER, 0, turn)
+        }
+        step = S_REF_3
+      } else if step == S_REF_3 {
+        x1 = W_REF_NUMBER
+        x2 = order(NUMBER, 0, notes[na / WIDTH * 2 + 1])
+        x3 = W_REF_END
+        step = S_NONE
+      } else if step == S_BACK {
+        // The ways back from footnote `na`: `nb` of them are written.
+        if nb == notes[na / WIDTH * 2] {
+          step = S_END
+        } else {
+          nb++
+          x1 = W_BACK
+          x2 = W_PREFIX
+          x3 = W_FNREF
+          x4 = order(ADDRESS_RAW, b[na + B], b[na + C])
+          step = S_BACK_2
+        }
+      } else if step == S_BACK_2 {
+        let number = order(NUMBER, 0, notes[na / WIDTH * 2 + 1])
+        x1 = nb > 1 ? order(LETTER, 45, 0) : W_BACK_CLASS
+        x2 = nb > 1 ? order(NUMBER, 0, nb) : number
+        if nb > 1 {
+          x3 = W_BACK_CLASS
+          x4 = number
+          x5 = order(LETTER, 45, 0)
+          x6 = order(NUMBER, 0, nb)
+        }
+        step = S_BACK_3
+      } else if step == S_BACK_3 {
+        x1 = W_BACK_LABEL
+        x2 = W_BACK_WORDS
+        x3 = order(NUMBER, 0, notes[na / WIDTH * 2 + 1])
+        x4 = nb > 1 ? order(LETTER, 45, 0) : W_BACK_END
+        if nb > 1 {
+          x5 = order(NUMBER, 0, nb)
+          x6 = W_BACK_END
+        }
+        step = S_BACK_4
+      } else if step == S_BACK_4 {
+        x1 = W_ARROW
+        x2 = nb > 1 ? W_BACK_SUP : W_A_END
+        if nb > 1 {
+          x3 = order(NUMBER, 0, nb)
+          x4 = W_SUP_END
+          x5 = W_A_END
+        }
+        let more = nb < notes[na / WIDTH * 2]
+        x6 = more ? order(SPACES, 0, 1) : 0
+        if more and nb == 1 {
+          x3 = x6
+          x6 = 0
+        }
+        step = S_BACK
+      } else {
+        x1 = y1
+        x2 = y2
+        x3 = y3
+        y2 = 0
+        y3 = 0
+        step = S_NONE
+      }
+      continue
+    }
+
+    // ---- a piece of text
+
+    if pi >= 0 {
+      let kind = p[pi]
+      let pa = p[pi + 1]
+      let pb = p[pi + 2]
+      pi += PIECE
+      if kind == TEXT {
+        // Half of all pieces: no order, but the copy itself.
+        while out.len() < k + pb - pa {
+          out.push(0)
+        }
+        for j in 0..pb - pa {
+          out[k + j] = s.byte(pa + j)
+        }
+        k += pb - pa
+      } else if kind == STOP {
+        pi = -1
+        let block = b[me + KIND]
+        if block == PARA {
+          if loose {
+            y1 = W_P_END
+          }
+          if sp > 0 and b[stack[sp - 1] + KIND] == NOTE and me + WIDTH == b[stack[sp - 1] + LAST] {
+            x1 = order(SPACES, 0, 1)
+            na = stack[sp - 1]
+            nb = 0
+            backed = true
+            step = S_BACK
+          } else {
+            x1 = loose ? W_P_END : 0
+          }
+        } else if block == HEADING {
+          if o[O_ANCHORS] == 1 {
+            x1 = W_ANCHOR
+            x2 = order(WORDS_FROM, id_from, id_to)
+            x3 = W_ANCHOR_END
+            y1 = W_H_END
+            y2 = order(NUMBER, 0, b[me + A])
+            y3 = W_CLOSE_LINE
+            step = S_END
+          } else {
+            x1 = W_H_END
+            x2 = order(NUMBER, 0, b[me + A])
+            x3 = W_CLOSE_LINE
+          }
+        } else {
+          x1 = block == DT ? W_DT_END : b[me + B] == 1 ? W_TH_END : W_TD_END
+        }
+      } else if kind == DIRTY {
+        x1 = order(ESCAPED, pa, pb)
+      } else if kind == NOTHING {
+        x1 = 0
+      } else if kind == CHAR {
+        x1 = order(LETTER, pa, 0)
+      } else if kind == NAMED {
+        x1 = order(NAME, pa, pb)
+      } else if kind == FACE {
+        x1 = order(SMILEY, pa, pb)
+      } else if kind == QUOTED {
+        x1 = W_QUOTE_1 + pa
+      } else if image >= 0 {
+        // Only its text counts.
+        if kind == SOFT or kind == HARD {
+          x1 = order(SPACES, 0, 1)
+        } else if kind == CODED {
+          x1 = order(INSIDE, pa, pb)
+        } else if (kind >= AUTO and kind <= WWW) or kind == MATHS or kind == MATHS_WIDE or (kind == TAG and o[O_RAW] != 1) {
+          x1 = order(ESCAPED, pa, pb)
+        } else if kind == IMAGE_END and pb == image {
+          image = -1
+          x1 = W_QUOTED
+          y1 = W_SLASH
+          na = refs + pa
+          step = S_LINK
+        }
+      } else if kind == SOFT {
+        x1 = W_SOFT
+      } else if kind == HARD {
+        x1 = W_BREAK
+      } else if kind >= EM and kind < SAFE_TAG {
+        x1 = W_EM + kind - EM
+      } else if kind == CODED {
+        x1 = W_CODE
+        x2 = order(INSIDE, pa, pb)
+        x3 = W_CODE_END
+      } else if kind == LINK {
+        na = refs + pa
+        x1 = W_A
+        y1 = W_LINK_MORE
+        if is_safe(s, p[na], p[na + 1], true, o, o[O_SCHEMES], names) {
+          x2 = W_HREF
+          x3 = order(ADDRESS, p[na], p[na + 1])
+          x4 = W_QUOTED
+          y1 = is_away(s, p[na], p[na + 1]) ? W_AWAY_MORE : W_LINK_MORE
+        }
+        y2 = W_CLOSE
+        step = S_LINK
+      } else if kind == LINK_END {
+        x1 = W_A_END
+      } else if kind == IMAGE {
+        na = refs + pa
+        image = pi - PIECE
+        x1 = W_IMG
+        if is_safe(s, p[na], p[na + 1], true, o, o[O_IMAGES], names) {
+          x2 = order(ADDRESS, p[na], p[na + 1])
+          x3 = W_ALT
+        } else {
+          x2 = W_ALT
+        }
+      } else if kind == TAG {
+        x1 = o[O_RAW] == 0 ? order(TAGS_OUT, pa, pb) : o[O_RAW] == 1 ? 0 : order(TAGS_IN, pa, pb)
+      } else if kind == SAFE_TAG {
+        x1 = order(RAW, pa, pb)
+      } else if kind == NOTE_REF {
+        seen[pa / WIDTH] += 1
+        na = pa
+        x1 = W_REF
+        x2 = W_PREFIX
+        x3 = W_FN
+        x4 = order(ADDRESS_RAW, b[pa + B], b[pa + C])
+        step = S_REF
+      } else if kind == MATHS or kind == MATHS_WIDE {
+        x1 = kind == MATHS ? W_SPAN_MATH : W_SPAN_WIDE
+        x2 = order(TAGS_OUT, pa, pb)
+        x3 = W_SPAN_END
+      } else {
+        // An address by itself.
+        let safe = kind != AUTO or is_safe(s, pa, pb, false, o, o[O_SCHEMES], names)
+        x1 = W_A
+        if safe {
+          x2 = W_HREF
+          x3 = kind == MAIL ? W_MAILTO : kind == WWW ? W_HTTP : order(ADDRESS_RAW, pa, pb)
+          x4 = kind == AUTO ? W_QUOTED : order(ADDRESS_RAW, pa, pb)
+          x5 = kind == AUTO ? 0 : W_QUOTED
+        }
+        y1 = kind == WWW or is_away(s, pa, pb) ? W_AWAY_MORE : W_LINK_MORE
+        y2 = W_CLOSE
+        y3 = order(ESCAPED, pa, pb)
+        step = S_AUTO
+      }
+      continue
+    }
+
+    // ---- a block ends
+
+    if sp > 0 and b[stack[sp - 1] + LAST] <= c {
+      let top = stack[sp - 1]
+      let kind = b[top + KIND]
+      if kind == NOTE and not backed {
+        // Its way back goes in its last paragraph; it had none.
+        backed = true
+        na = top
+        nb = 0
+        y1 = order(NEW_LINE, 0, 0)
+        step = S_BACK
+        continue
+      }
+      sp--
+      if kind == ROW {
+        // The cells it left out.
+        na = b[top + B]
+        nb = b[table + A]
+        nc = b[top + A]
+        y1 = W_TR_END
+        y2 = nc == 1 ? W_THEAD_END : 0
+        step = S_FILL
+      } else if kind == TABLE {
+        let body = b[top + LAST] > b[top + WIDTH + LAST]
+        x1 = body ? W_TBODY_END : W_TABLE_END
+        x2 = body ? W_TABLE_END : 0
+      } else {
+        x1 = (
+          kind == QUOTE ? W_QUOTE_END
+          : kind == LIST ? is_digit_mark(b[top + A]) ? W_OL_END : W_UL_END
+          : kind == ITEM or kind == NOTE ? W_LI_END
+          : kind == ALERT ? W_MATH_END
+          : kind == DL ? W_DL_END
+          : W_DD_END
+        )
+      }
+      continue
+    }
+
+    // ---- the footnotes after the text, then the end
+
+    if c >= limit {
+      if notes.len() > base + noted {
+        let note = notes[base + noted]
+        if noted == 0 {
+          x1 = order(NEW_LINE, 0, 0)
+          x2 = W_NOTES
+        }
+        if sp == stack.len() {
+          stack.push(note)
+        } else {
+          stack[sp] = note
+        }
+        sp++
+        noted++
+        backed = false
+        c = note + WIDTH
+        limit = b[note + LAST]
+        na = note
+        step = S_NOTE
+        continue
+      }
+      if noted > 0 and not ended {
+        // This time, there's nothing after it.
+        ended = true
+        x1 = W_NOTES_END
+        continue
+      }
+      break
+    }
+
+    // ---- a block starts
+
+    let kind = b[c + KIND]
+    let above = sp > 0 ? stack[sp - 1] : 0
+    let holder = sp > 0 ? b[above + KIND] : 0
+    let line = order(NEW_LINE, 0, 0)
+    me = c
+
+    if kind == PARA {
+      loose = not (
+        o[O_INLINE] == 1
+        or (holder == ITEM and b[stack[sp - 2] + C] == 0)
+        or (holder == DD and b[above + C] == 0)
+      )
+      let ticked = holder == ITEM and above + WIDTH == c ? b[above + B] : 0
+      if loose {
+        x1 = line
+        x2 = W_P
+        x3 = ticked > 0 ? W_BOX + ticked - 1 : 0
+      } else {
+        x1 = ticked > 0 ? W_BOX + ticked - 1 : 0
+      }
+      pi = p[first + c / WIDTH]
+    } else if kind == HEADING {
+      x1 = line
+      x2 = W_H
+      x3 = order(NUMBER, 0, b[c + A])
+      if o[O_IDS] > 0 {
+        id_from = o[o[O_IDS] + b[c + B] * 2]
+        id_to = o[o[O_IDS] + b[c + B] * 2 + 1]
+        if id_to > id_from {
+          x4 = W_ID
+          x5 = order(WORDS_FROM, id_from, id_to)
+          x6 = W_QUOTED
+        }
+      }
+      y1 = W_CLOSE
+      na = b[c + C]
+      nb = b[c + D]
+      nc = na
+      ids = false
+      step = nb > na ? S_CLASSES : S_END
+      pi = p[first + c / WIDTH]
+    } else if kind == LIST {
+      x1 = line
+      if is_digit_mark(b[c + A]) {
+        if b[c + B] == 1 {
+          x2 = W_OL
+        } else {
+          x2 = W_OL_START
+          x3 = order(NUMBER, 0, b[c + B])
+          x4 = W_QUOTED
+          x5 = W_CLOSE_LINE
+        }
+      } else {
+        x2 = W_UL
+      }
+    } else if kind == ITEM {
+      x1 = W_LI
+    } else if kind == QUOTE {
+      x1 = line
+      x2 = W_QUOTE
+    } else if kind == CODE {
+      x1 = line
+      x2 = W_PRE
+      let word = word_end(s, b[c + A], b[c + B])
+      if word > b[c + A] {
+        x3 = W_PRE_LANG
+        // Not twice, for who writes the whole class.
+        let from = o[O_WORDS + W_LANGUAGE]
+        let twice = starts_with(s, b[c + A], word, words, from, o[O_WORDS + W_LANGUAGE + 1])
+        x4 = twice ? order(PLAIN, b[c + A], word) : W_LANGUAGE
+        x5 = twice ? W_QUOTED : order(PLAIN, b[c + A], word)
+        x6 = twice ? 0 : W_QUOTED
+      }
+      na = lines + b[c + START]
+      nb = lines + b[c + END]
+      nc = ESCAPED
+      y1 = W_PRE_END
+      step = S_OPEN
+    } else if kind == HTML {
+      if o[O_RAW] != 1 {
+        x1 = line
+        na = lines + b[c + START]
+        nb = lines + b[c + END]
+        nc = o[O_RAW] == 0 ? ESCAPED : o[O_RAW] == 2 ? RAW : TAGS_BLOCK
+        y1 = 0
+        step = S_LINES
+      }
+    } else if kind == RULE {
+      x1 = line
+      x2 = W_RULE
+    } else if kind == TABLE {
+      table = c
+      x1 = line
+      x2 = W_TABLE
+    } else if kind == ROW {
+      let second = c == b[table + WIDTH + LAST]
+      x1 = second ? W_TBODY : W_TR
+      x2 = second ? W_TR : 0
+    } else if kind == CELL {
+      let side = b[c + A]
+      x1 = b[c + B] == 1 ? W_TH : W_TD
+      x2 = side > 0 ? W_LEFT + side - 1 : W_CLOSE
+      x3 = side > 0 ? W_CLOSE : 0
+      pi = p[first + c / WIDTH]
+    } else if kind == ALERT {
+      x1 = line
+      x2 = W_ALERT
+      x3 = W_ALERT_1 + b[c + A] - 1
+      x4 = W_ALERT_TITLE
+      x5 = b[c + C] > b[c + B] ? order(ESCAPED, b[c + B], b[c + C]) : W_NAME_1 + b[c + A] - 1
+      x6 = W_P_END
+    } else if kind == DL {
+      x1 = line
+      x2 = W_DL
+    } else if kind == DT {
+      x1 = W_DT
+      pi = p[first + c / WIDTH]
+    } else if kind == DD {
+      x1 = W_DD
+    } else if kind == MATH {
+      x1 = line
+      x2 = W_MATH
+      na = lines + b[c + START]
+      nb = lines + b[c + END]
+      nc = ESCAPED
+      y1 = W_MATH_END
+      step = S_LINES
+    } else if kind == SAFE {
+      x1 = line
+      x2 = order(RAW, b[c + START], b[c + END])
+      x3 = line
+    }
+
+    cell = kind == CELL
+    if (kind != GONE and kind < PARA) or kind == TABLE or kind == ROW {
+      if kind == NOTE {
+        c = b[c + LAST]
+        continue
+      }
+      if sp == stack.len() {
+        stack.push(c)
+      } else {
+        stack[sp] = c
+      }
+      sp++
+    }
+    c += WIDTH
+  }
+
+  // How many bytes count, for the one who asked.
+  for j in 0..8 {
+    out.push(k >> j * 8 & 255)
+  }
+  out
+}

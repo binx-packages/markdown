@@ -1,0 +1,162 @@
+/*
+  markdown_words.bx: every tag that the HTML is made of, by number. An inner
+  part of the markdown package: use `import markdown`.
+
+  `html` (in markdown_html) is built like a number-crunching loop, which
+  can't hold texts. So all of them go in one text, joined by `markdown_read`,
+  and the loop knows where each one starts. The names and the texts below
+  are in the same order; `words_test.bx` checks it.
+*/
+
+let W_NONE = 0
+let W_P = 1
+let W_P_END = 2
+let W_QUOTE = 3
+let W_QUOTE_END = 4
+let W_UL = 5
+let W_UL_END = 6
+let W_OL = 7
+let W_OL_START = 8
+let W_OL_END = 9
+let W_LI = 10
+let W_LI_END = 11
+let W_BOX = 12
+let W_BOX_ON = 13
+let W_H = 14
+let W_H_END = 15
+let W_CLOSE = 16
+let W_CLOSE_LINE = 17
+let W_PRE = 18
+let W_PRE_LANG = 19
+let W_PRE_END = 20
+let W_MATH = 21
+let W_MATH_END = 22
+let W_TABLE = 23
+let W_THEAD_END = 24
+let W_TBODY = 25
+let W_TBODY_END = 26
+let W_TABLE_END = 27
+let W_TR = 28
+let W_TR_END = 29
+let W_TH = 30
+let W_TH_END = 31
+let W_TD = 32
+let W_TD_END = 33
+let W_LEFT = 34
+let W_CENTER = 35
+let W_RIGHT = 36
+let W_DL = 37
+let W_DL_END = 38
+let W_DT = 39
+let W_DT_END = 40
+let W_DD = 41
+let W_DD_END = 42
+let W_CODE = 43
+let W_CODE_END = 44
+let W_A = 45
+let W_HREF = 46
+let W_A_END = 47
+let W_QUOTED = 48
+let W_TITLE = 49
+let W_IMG = 50
+let W_ALT = 51
+let W_MAILTO = 52
+let W_HTTP = 53
+let W_SPAN_MATH = 54
+let W_SPAN_WIDE = 55
+let W_SPAN_END = 56
+let W_EM = 57
+let W_EM_END = 58
+let W_STRONG = 59
+let W_STRONG_END = 60
+let W_DEL = 61
+let W_DEL_END = 62
+let W_SUB = 63
+let W_SUB_END = 64
+let W_SUP = 65
+let W_SUP_END = 66
+let W_MARK = 67
+let W_MARK_END = 68
+let W_INS = 69
+let W_INS_END = 70
+let W_UNDER = 71
+let W_UNDER_END = 72
+let W_SPOIL = 73
+let W_SPOIL_END = 74
+let W_REF = 75
+let W_REF_ID = 76
+let W_REF_NUMBER = 77
+let W_REF_END = 78
+let W_FN = 79
+let W_FNREF = 80
+let W_NOTES = 81
+let W_NOTES_END = 82
+let W_NOTE = 83
+let W_BACK = 84
+let W_BACK_CLASS = 85
+let W_BACK_LABEL = 86
+let W_BACK_END = 87
+let W_BACK_SUP = 88
+let W_ALERT = 89
+let W_ALERT_TITLE = 90
+let W_CLASS = 91
+let W_ID = 92
+let W_AMP = 93
+let W_LT = 94
+let W_GT = 95
+let W_QUOT = 96
+let W_APOS = 97
+let W_SPACES = 98
+
+// What the settings say comes after them.
+let W_BREAK = 99
+let W_RULE = 100
+let W_SOFT = 101
+let W_SLASH = 102
+let W_LANGUAGE = 103
+let W_PREFIX = 104
+let W_LINK_MORE = 105
+let W_AWAY_MORE = 106
+let W_ANCHOR = 107
+let W_ANCHOR_END = 108
+let W_ARROW = 109
+let W_BACK_WORDS = 110
+let W_QUOTE_1 = 111
+let W_QUOTE_2 = 112
+let W_QUOTE_3 = 113
+let W_QUOTE_4 = 114
+let W_NAME_1 = 115
+let W_NAME_2 = 116
+let W_NAME_3 = 117
+let W_NAME_4 = 118
+let W_NAME_5 = 119
+let W_ALERT_1 = 120
+let W_ALERT_2 = 121
+let W_ALERT_3 = 122
+let W_ALERT_4 = 123
+let W_ALERT_5 = 124
+
+let WORDS = 125
+
+// The tags one after the other, a line of this file for each kind.
+let TAGS = (
+  "<p></p>\n<blockquote>\n</blockquote>\n<ul>\n</ul>\n<ol>\n<ol start=\"</ol>\n<li></li>\n"
+  + "<input disabled=\"\" type=\"checkbox\"> "
+  + "<input checked=\"\" disabled=\"\" type=\"checkbox\"> <h</h>>\n<pre><code class=\""
+  + "</code></pre>\n<div class=\"math math-display\"></div>\n<table>\n<thead>\n</thead>\n"
+  + "<tbody>\n</tbody>\n</table>\n<tr>\n</tr>\n<th</th>\n<td</td>\n align=\"left\""
+  + " align=\"center\" align=\"right\"<dl>\n</dl>\n<dt></dt>\n<dd></dd>\n<code></code><a"
+  + " href=\"</a>\" title=\"<img src=\"\" alt=\"mailto:http://<span class=\"math math-inline\">"
+  + "<span class=\"math math-display\"></span><em></em><strong></strong><del></del><sub></sub>"
+  + "<sup></sup><mark></mark><ins></ins><u></u><span class=\"spoiler\"></span>"
+  + "<sup class=\"footnote-ref\"><a href=\"#\" id=\"\" data-footnote-ref></a></sup>fn-fnref-"
+  + "<section class=\"footnotes\" data-footnotes>\n<ol>\n</ol>\n</section>\n<li id=\""
+  + "<a href=\"#"
+  + "\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\""
+  + "\" aria-label=\"\"><sup class=\"footnote-ref\"><div class=\"markdown-alert markdown-alert-"
+  + "\">\n<p class=\"markdown-alert-title\"> class=\" id=\"&amp;&lt;&gt;&quot;&#x27;    "
+)
+
+// How long each of them is, a character for each: `#` is 0, `$` is 1, and so
+// on. As a list of numbers it would be made again for every text.
+let LENGTHS = "#&(01()(.)')GR%&$%-+1B*3,+,,()&)&)021()')'))*%*'$+-***BC*'(+,()()())*()&'9*G)7-&)S4+-o1%=MF+((''))'"

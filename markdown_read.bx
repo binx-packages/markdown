@@ -1,0 +1,655 @@
+/*
+  markdown_read.bx: the steps from a text to its HTML, one after the other.
+  An inner part of the markdown package: use `import markdown`.
+
+  Contents:
+    - the settings as numbers
+    - the words of the HTML
+    - reading: a text into blocks and pieces
+    - the ids of headings
+    - a table of contents
+    - writing: blocks and pieces into HTML
+*/
+
+import markdown
+import markdown_blocks.{BLOCK_TAGS, blocks, trim_end}
+import markdown_flat.{
+  AT_BLANKS,
+  A,
+  B,
+  C,
+  CODE,
+  D,
+  END,
+  FOOT,
+  GONE,
+  HEADING,
+  ITEM,
+  KIND,
+  LAST,
+  LINE,
+  O_ANCHORS,
+  O_IDS,
+  O_IMAGES,
+  O_INLINE,
+  O_NAMES,
+  O_NOTES,
+  O_SCHEMES,
+  O_WORDS,
+  PARA,
+  SAFE,
+  START,
+  WIDTH,
+}
+import markdown_html.{flat_strong, html, name_number, next_part, notes_in_order, part_end}
+import markdown_inlines.{
+  AT_AND,
+  AT_BANG,
+  AT_BREAK,
+  AT_CLOSE,
+  AT_CODE,
+  AT_COLON,
+  AT_DASH,
+  AT_DIRTY,
+  AT_DOLLAR,
+  AT_DOT,
+  AT_ESCAPE,
+  AT_LESS,
+  AT_MAIL,
+  AT_MARK,
+  AT_OPEN,
+  AT_W,
+  braces_end,
+  inlines,
+}
+import markdown_links.{AT_LINKS, char_width, definitions}
+import markdown_tables.{EMOJI, ENTITIES, FOLD, PUNCT}
+import markdown_text.{guarded, is_plain, one_space, plain, slug, unescaped, without_quotes}
+import markdown_words.{LENGTHS, TAGS, W_BREAK, WORDS}
+import math
+
+// ================================================================ the settings as numbers
+
+private fn one(on: Bool) -> Int {
+  on ? 1 : 0
+}
+
+private fn list_of_names(names: List[String]) -> List[Int] {
+  if names.contains("*") {
+    return [-1]
+  }
+  var out: List[Int] = [names.len()]
+  for name in names {
+    out.push(name_number(name, 0, name.len()))
+  }
+  out
+}
+
+// Every setting off, and where each tag starts in TAGS.
+fn first_numbers(lengths: String) -> List[Int] {
+  var o: List[Int] = List.filled(O_WORDS + WORDS + 1, 0)
+  var at = 0
+  for k in 0..lengths.len() {
+    o[O_WORDS + k] = at
+    at += lengths.byte(k) - 35
+  }
+  o[O_WORDS + lengths.len()] = at
+  o
+}
+
+/*
+  The settings, as markdown_flat numbers them. `raw` says what to do with
+  HTML: 0 and 1 for a visitor's (written as text, left out), 2 and 3 for the
+  program's own (as it is, or without GitHub's list of bad tags), which may
+  also link anywhere.
+*/
+fn numbers(set: markdown.Options, raw: Int, inline: Bool) -> List[Int] {
+  var o = first_numbers(LENGTHS)
+
+  // ---- what to do at each byte
+
+  o[10] = AT_BREAK
+  o[62] = AT_DIRTY
+  o[34] = set.smart ? AT_MARK : AT_DIRTY
+  o[92] = AT_ESCAPE
+  o[96] = AT_CODE
+  o[42] = AT_MARK
+  o[95] = AT_MARK
+  o[91] = AT_OPEN
+  o[33] = AT_BANG
+  o[93] = AT_CLOSE
+  o[60] = AT_LESS
+  o[38] = AT_AND
+  if set.smart {
+    o[39] = AT_MARK
+    o[45] = AT_DASH
+    o[46] = AT_DOT
+  }
+  if set.strikethrough or set.subscript {
+    o[126] = AT_MARK
+  }
+  if set.superscript {
+    o[94] = AT_MARK
+  }
+  if set.highlight {
+    o[61] = AT_MARK
+  }
+  if set.insert {
+    o[43] = AT_MARK
+  }
+  if set.spoilers {
+    o[124] = AT_MARK
+  }
+  if set.math {
+    o[36] = AT_DOLLAR
+  }
+  if set.autolinks {
+    o[87] = AT_W
+    o[119] = AT_W
+    o[64] = AT_MAIL
+  }
+  if set.autolinks or set.emoji {
+    o[58] = AT_COLON
+  }
+
+  // ---- the settings one by one, from O_TABLES on, in their order
+
+  let each = [
+    one(set.tables),
+    one(set.strikethrough),
+    one(set.tasks),
+    one(set.autolinks),
+    one(set.footnotes),
+    one(set.definitions),
+    one(set.alerts),
+    one(set.smart),
+    one(set.attributes),
+    one(set.math),
+    one(set.emoji),
+    one(set.superscript),
+    one(set.subscript),
+    one(set.highlight),
+    one(set.insert),
+    one(set.underline),
+    one(set.spoilers),
+    one(set.wikilinks),
+    set.max_nesting,
+    set.max_cells,
+    set.max_growth,
+    raw,
+    one(set.hard_breaks),
+    one(set.xhtml),
+    set.max_parentheses,
+    math.random_int(1, 1 << 60),
+  ]
+  for i in 0..each.len() {
+    o[256 + i] = each[i]
+  }
+
+  o[O_INLINE] = one(inline)
+  o[O_ANCHORS] = one(set.anchors)
+
+  // ---- lists
+
+  o[O_SCHEMES] = o.len()
+  for x in raw > 1 ? [-1] : list_of_names(set.schemes) {
+    o.push(x)
+  }
+  o[O_IMAGES] = o.len()
+  for x in raw > 1 ? [-1] : list_of_names(set.image_schemes) {
+    o.push(x)
+  }
+  o[O_NAMES] = o.len()
+  for x in list_of_names(set.allowed_attributes) {
+    o.push(x)
+  }
+  o
+}
+
+// ================================================================ the words of the HTML
+
+// A text of the settings, written for HTML: what `http.escape` gives,
+// without a package that shows Markdown having to ask for the network.
+private fn safe(text: String) -> String {
+  if is_plain(text) {
+    return text
+  }
+  text
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
+}
+
+// ` name="value"`, or nothing for an empty value.
+private fn attribute(name: String, value: String) -> String {
+  value == "" ? "" : " {name}=\"{safe(value)}\""
+}
+
+// What the settings say, in the order of markdown_words after TAGS. What
+// only a setting that's off would use is left out: it stays empty.
+private fn own_words(set: markdown.Options) -> List[String] {
+  let end = set.xhtml ? " />" : ">"
+  let link = attribute("rel", set.link_rel)
+  let away = attribute("rel", set.away_rel == "" ? set.link_rel : set.away_rel) + attribute("target", set.away_target)
+  var out = [
+    "<br{end}\n",
+    "<hr{end}\n",
+    set.hard_breaks ? "<br{end}\n" : safe(set.soft_break),
+    end,
+    safe(set.code_class),
+    safe(set.id_prefix),
+    link,
+    away,
+    set.anchors ? " <a class=\"anchor\" href=\"#" : "",
+    set.anchors ? "\" aria-hidden=\"true\">{safe(set.anchor_text)}</a>" : "",
+    set.footnotes ? safe(set.back_text) : "",
+    set.footnotes ? "{safe(set.back_label)} " : "",
+  ]
+  for k in 0..4 {
+    out.push(set.smart and k < set.quotes.len() ? safe(set.quotes[k]) : "")
+  }
+  if not set.alerts {
+    return out
+  }
+  let titles = markdown.Options().alert_titles
+  let kinds = ["note", "tip", "important", "warning", "caution"]
+  for kind in kinds {
+    out.push(safe(set.alert_titles[kind] ?? titles[kind] ?? kind))
+  }
+  for kind in kinds {
+    out.push(kind)
+  }
+  out
+}
+
+// All words as one text, and where each starts goes in `o`.
+private fn add_words(o: List[Int], set: markdown.Options) -> Prepared {
+  var numbers = o
+  var k = O_WORDS + W_BREAK
+  var at = numbers[k]
+  var parts = [TAGS]
+  for part in own_words(set) {
+    numbers[k] = at
+    at += part.len()
+    k++
+    parts.push(part)
+  }
+  while k <= O_WORDS + WORDS {
+    numbers[k] = at
+    k++
+  }
+  Prepared(numbers, parts.join(""))
+}
+
+// ================================================================ reading: a text into blocks and pieces
+
+// The settings as the steps take them.
+type Prepared {
+  numbers: List[Int]
+  words: String
+}
+
+fn prepare(set: markdown.Options, raw: Int, inline: Bool) -> Prepared {
+  add_words(numbers(set, raw, inline), set)
+}
+
+// A text that was read: what all its numbers point into, its blocks, its
+// pieces, and the settings, which also have the ids of its headings.
+type Flat {
+  text: String
+  blocks: List[Int]
+  pieces: List[Int]
+  how: Prepared
+}
+
+/*
+  The text with "\n" at the end of every line, also the last one, and
+  nothing else as a line's end; a zero byte becomes the character for
+  something unknown, as the specification says. The mark that some editors
+  put before a file's text goes away.
+*/
+fn clean(text: String) -> String {
+  var s = text
+  if s.len() > 2 and s.byte(0) == 0xEF and s.byte(1) == 0xBB and s.byte(2) == 0xBF {
+    s = s.slice(3, s.len())
+  }
+  if s.contains("\r") {
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+  }
+  if s.contains("\0") {
+    s = s.replace("\0", "�")
+  }
+  s.ends_with("\n") or s == "" ? s : s + "\n"
+}
+
+/*
+  Reads a clean text. For `inline` it's one paragraph, whatever its lines
+  start with.
+*/
+fn read(text: String, set: markdown.Options, how: Prepared, inline: Bool) -> Flat {
+  var s = text
+  var b = inline ? one_block(s, PARA) : blocks(s, how.numbers, BLOCK_TAGS)
+  if b[b.len() - AT_BLANKS] < b[b.len() - 1] {
+    s = without_quotes(s, b).to_bytes().to_string() ?? ""
+  }
+
+  // Addresses from the settings go after the text.
+  var more: List[Int] = []
+  if set.references.len() > 0 {
+    var parts = [s]
+    var at = s.len()
+    for label in set.references.keys() {
+      let address = guard(set.references[label] ?? "", false)
+      more.push(at)
+      more.push(at + label.len())
+      more.push(at + label.len())
+      at += label.len() + address.len()
+      more.push(at)
+      parts.push(label)
+      parts.push(address)
+    }
+    s = parts.join("")
+  }
+
+  let d = definitions(s, b, how.numbers, more, FOLD)
+  var k = 0
+  while k < d[d.len() - AT_LINKS] {
+    // The paragraph is what comes after its definitions, if anything does.
+    let c = d[k]
+    if d[k + 1] < b[c + END] {
+      b[c + START] = d[k + 1]
+    } else {
+      b[c + KIND] = GONE
+      if c > 0 and b[c - WIDTH + KIND] == ITEM {
+        // Its box has no text any more.
+        b[c - WIDTH + B] = 0
+      }
+      let list = b[c + D] - 1
+      if list >= 0 and b[list + LAST] == c + WIDTH {
+        // The empty line before it was the list's end, not inside it.
+        b[list + C] -= 1
+      }
+    }
+    k += 2
+  }
+  if set.attributes {
+    b = heading_attributes(s, b)
+  }
+
+  var p = inlines(s, b, d, how.numbers, PUNCT, FOLD, ENTITIES, EMOJI)
+  if not set.nested_bold {
+    p = flat_strong(p)
+  }
+  with_contents(with_ids(Flat(s, b, p, how), set, set.attributes), set)
+}
+
+// A text over the limit isn't read: it comes out as it is, in a `<pre>`.
+fn too_big(s: String, how: Prepared) -> Flat {
+  let b = [CODE, 0, LINE, WIDTH, 0, 0, 0, 0, 0, s.len(), 0, WIDTH, WIDTH + LINE, WIDTH + LINE]
+  Flat(s, b, [0, 0, 0, 1], how)
+}
+
+// What stands before the text, between two `---` (YAML) or `+++` (TOML).
+type Front {
+  text: String = ""
+  kind: String = ""
+
+  // How many bytes it takes with its marks.
+  size: Int = 0
+}
+
+fn front_matter(s: String) -> Front {
+  let mark = s.starts_with("---\n") ? "---\n" : "+++\n"
+  if not s.starts_with(mark) {
+    return Front()
+  }
+  // From the line break before it, so that nothing at all may be inside.
+  var close = s.slice(3, s.len()).find("\n" + mark) ?? -1
+  var kind = "toml"
+  if mark == "---\n" {
+    kind = "yaml"
+    let dots = s.slice(3, s.len()).find("\n...\n") ?? -1
+    close = close < 0 or (dots >= 0 and dots < close) ? dots : close
+  }
+  close < 0 ? Front() : Front(s.slice(4, close + 4), kind, close + 8)
+}
+
+// A whole text as one block, without the spaces and lines at its end.
+fn one_block(s: String, kind: Int) -> List[Int] {
+  var end = s.len()
+  while end > 0 and s.byte(end - 1) <= 32 {
+    end--
+  }
+  [kind, 0, end, WIDTH, 0, 0, 0, 0, WIDTH, WIDTH, WIDTH]
+}
+
+fn guard(s: String, quotes: Bool) -> String {
+  guarded(s, quotes).to_bytes().to_string() ?? ""
+}
+
+// `# Menu {#menu .big}`: the braces go apart.
+private fn heading_attributes(s: String, before: List[Int]) -> List[Int] {
+  var b = before
+  var c = 0
+  while c < b[b.len() - FOOT] {
+    let end = b[c + END]
+    if b[c + KIND] == HEADING and end > b[c + START] and s.byte(end - 1) == 125 {
+      var k = end - 1
+      while k > b[c + START] and s.byte(k) != 123 {
+        k--
+      }
+      if braces_end(s, k, end) == end {
+        b[c + C] = k + 1
+        b[c + D] = end - 1
+        b[c + END] = trim_end(s, b[c + START], k)
+      }
+    }
+    c += WIDTH
+  }
+  b
+}
+
+// ================================================================ the ids of headings
+
+// The words of the blocks between two places, a block a line.
+fn words_of(f: Flat, from: Int, to: Int) -> String {
+  let how = f.how
+  plain(f.text, f.blocks, f.pieces, from << 32 | to, how.numbers, how.words, ENTITIES, EMOJI).to_bytes().to_string() ?? ""
+}
+
+// The first words of the paragraphs, or of everything when there are none.
+fn excerpt(f: Flat, max: Int, end: String) -> String {
+  let nodes = f.blocks[f.blocks.len() - FOOT]
+  var parts: List[String] = []
+  var size = 0
+  var c = 0
+  while c < nodes and size <= max * 4 {
+    if f.blocks[c + KIND] == PARA {
+      let words = words_of(f, c, c + WIDTH)
+      size += words.len()
+      parts.push(words)
+    }
+    c += WIDTH
+  }
+  shortened(parts.len() > 0 ? parts.join(" ") : words_of(f, 0, nodes), max, end)
+}
+
+// Up to `max` characters, cut between two words when there's a place.
+private fn shortened(text: String, max: Int, end: String) -> String {
+  let s = one_space(text).to_bytes().to_string() ?? ""
+  var count = 0
+  var i = 0
+  var cut = 0
+  while i < s.len() and count < max {
+    if s.byte(i) == 32 {
+      cut = i
+    }
+    i += char_width(s.byte(i))
+    count++
+  }
+  if i >= s.len() {
+    return s
+  }
+  cut = s.byte(i) == 32 or cut == 0 ? i : cut
+  max < 1 ? "" : s.slice(0, cut) + end
+}
+
+// The id that a heading's braces give it, or nothing.
+private fn own_id(f: Flat, c: Int) -> String {
+  let from = f.blocks[c + C]
+  let to = f.blocks[c + D]
+  let at = next_part(f.text, from, to, 35)
+  at < to ? unescaped(f.text, at + 1 << 32 | part_end(f.text, at, to), ENTITIES).to_bytes().to_string() ?? "" : ""
+}
+
+// An id goes in the HTML as it is, so it has none of HTML's own marks.
+private fn without_marks(id: String) -> String {
+  is_plain(id) ? id : id.replace("&", "").replace("<", "").replace(">", "").replace("\"", "").replace("'", "")
+}
+
+// The blocks that are headings, in the order of the text.
+fn headings(f: Flat) -> List[Int] {
+  var out: List[Int] = []
+  var c = 0
+  while c < f.blocks[f.blocks.len() - FOOT] {
+    if f.blocks[c + KIND] == HEADING {
+      out.push(c)
+    }
+    c += WIDTH
+  }
+  out
+}
+
+// A heading's id, with its prefix, or nothing.
+fn id_of(f: Flat, c: Int) -> String {
+  let o = f.how.numbers
+  if o[O_IDS] == 0 {
+    return ""
+  }
+  let at = o[O_IDS] + f.blocks[c + B] * 2
+  f.how.words.slice(o[at], o[at + 1])
+}
+
+/*
+  Every heading's id goes after the words of the HTML: `menu`, and `menu-1`
+  for the second one that says "Menu", as on GitHub.
+*/
+fn with_ids(f: Flat, set: markdown.Options, braces: Bool) -> Flat {
+  if not (set.heading_ids or braces) {
+    return f
+  }
+  var o = f.how.numbers
+  var parts = [f.how.words]
+  var at = f.how.words.len()
+  var seen: Map[String, Int] = {}
+  o[O_IDS] = o.len()
+  var b = f.blocks
+  var count = 0
+  for c in headings(f) {
+    b[c + B] = count
+    count++
+    let own = braces ? own_id(f, c) : ""
+    var id = own
+    if own == "" and set.heading_ids {
+      let name = slug(words_of(f, c, c + WIDTH), PUNCT, FOLD).to_bytes().to_string() ?? ""
+      id = name
+      var n = seen[name] ?? 0
+      while seen.has(id) {
+        n++
+        id = "{name}-{n}"
+      }
+      seen[name] = n
+    }
+    seen[id] = seen[id] ?? 0
+    let whole = id == "" ? "" : without_marks(set.id_prefix + id)
+    o.push(at)
+    at += whole.len()
+    o.push(at)
+    parts.push(whole)
+  }
+  Flat(f.text, b, f.pieces, Prepared(o, parts.join("")))
+}
+
+// ================================================================ a table of contents
+
+// A heading, for a table of contents or a search.
+type Title {
+  level: Int
+  id: String
+  text: String
+}
+
+fn titles(f: Flat) -> List[Title] {
+  var out: List[Title] = []
+  for c in headings(f) {
+    out.push(Title(f.blocks[c + A], id_of(f, c), words_of(f, c, c + WIDTH)))
+  }
+  out
+}
+
+/*
+  Lists inside lists, with a link to every heading of these levels. A level
+  that was left out opens no list of its own.
+*/
+fn contents(f: Flat, from: Int, to: Int) -> String {
+  var out: List[String] = []
+  var open: List[Int] = []
+  for title in titles(f) {
+    if title.level < from or title.level > to {
+      continue
+    }
+    while open.len() > 1 and title.level <= open[open.len() - 2] {
+      let _ = open.pop()
+      out.push("</li>\n</ul>\n")
+    }
+    if open.len() == 0 or title.level > open[open.len() - 1] {
+      open.push(title.level)
+      out.push(open.len() == 1 ? "<ul>\n" : "\n<ul>\n")
+    } else {
+      open[open.len() - 1] = title.level
+      out.push("</li>\n")
+    }
+    let words = safe(title.text)
+    out.push(title.id == "" ? "<li>{words}" : "<li><a href=\"#{safe(title.id)}\">{words}</a>")
+  }
+  for _ in open {
+    out.push("</li>\n</ul>\n")
+  }
+  out.join("")
+}
+
+// The table of contents in place of each paragraph that is only its marker.
+fn with_contents(f: Flat, set: markdown.Options) -> Flat {
+  if set.toc_marker == "" or not f.text.contains(set.toc_marker) {
+    return f
+  }
+  let toc = contents(f, set.toc_from, set.toc_to)
+  var b = f.blocks
+  var c = 0
+  while c < b[b.len() - FOOT] {
+    if b[c + KIND] == PARA and f.text.slice(b[c + START], b[c + END]) == set.toc_marker {
+      b[c + KIND] = SAFE
+      b[c + START] = f.text.len()
+      b[c + END] = f.text.len() + toc.len()
+    }
+    c += WIDTH
+  }
+  Flat(f.text + toc, b, f.pieces, f.how)
+}
+
+// ================================================================ writing: blocks and pieces into HTML
+
+fn write(f: Flat) -> String {
+  let o = f.how.numbers
+  let notes = o[O_NOTES] == 1 ? notes_in_order(f.blocks, f.pieces) : []
+  var out = html(f.text, f.blocks, f.pieces, notes, o, f.how.words, ENTITIES, EMOJI)
+  let size = out.len() - 8
+  var n = 0
+  for k in 0..8 {
+    n += out[size + k] << 8 * k
+  }
+  out.truncate(n)
+  out.to_bytes().to_string() ?? ""
+}
