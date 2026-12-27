@@ -589,7 +589,7 @@ What the package does in another way than you may expect:
 - **One pair of braces for each thing.** In `{#a}{.b}` the second pair is text.
 - **`xml()` leaves out attributes other than ids and classes.**
 - **Your own marks and blocks** can't change how the package's own syntax is read, and a block of yours can't go on under a list's item by its indent alone: its last line ends it.
-- **Building takes longer.** The package is a few big loops that the compiler works hard on: a program that uses it takes about 5 seconds to build on an Apple M1.
+- **Building takes longer.** The package is a few big loops that the compiler works hard on: a program that uses it takes about 5 seconds to build on an Apple M1. `binx build` also prints about 100 lines that start with `@noinline`: they say which functions of the package are kept apart to build faster, and there's nothing to do about them.
 
 What others have and this package doesn't:
 
