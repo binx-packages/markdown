@@ -83,7 +83,6 @@ import markdown_flat.{
 }
 import markdown_html.{is_safe, next_part, part_end, part_equal, utf8}
 import markdown_inlines.{AT_FIRST, AT_REFS}
-import markdown_own.{own_node, own_tree}
 import markdown_read.{Flat, Prepared, guard, id_of, prepare, with_contents, with_ids}
 import markdown_tables.{EMOJI, ENTITIES}
 import markdown_text.{line_starts, unescaped, without_tags}
@@ -513,8 +512,7 @@ private type Writer {
   set: markdown.Options
   how: Prepared
 
-  // The texts, one after the other, as bytes: sharing the tree's own texts
-  // isn't safe while BinX frees a big list on another core.
+  // The texts, one after the other, as bytes.
   bytes: List[Byte] = []
   at: Int = 0
   blocks: List[Int] = []
@@ -913,7 +911,7 @@ fn lower(root: markdown.Node, set: markdown.Options) -> Flat {
 // The tree with `change` called on each node, the inner ones first. A group
 // that comes back gives its nodes to the one it's in.
 fn map(n: markdown.Node, change: fn(markdown.Node) -> markdown.Node) -> markdown.Node {
-  var node = own_node(n)
+  var node = n
   if n.children.len() > 0 {
     var children: List[markdown.Node] = []
     for child in n.children {
@@ -935,7 +933,7 @@ fn map(n: markdown.Node, change: fn(markdown.Node) -> markdown.Node) -> markdown
 fn collect(n: markdown.Node, kind: markdown.Kind) -> List[markdown.Node] {
   var out: List[markdown.Node] = []
   if n.kind == kind {
-    out.push(own_tree(n))
+    out.push(n)
   }
   for child in n.children {
     for one in collect(child, kind) {

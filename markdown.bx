@@ -12,7 +12,6 @@
 */
 
 import markdown_flat
-import markdown_own.{own, own_settings, own_tree}
 import markdown_read
 import markdown_tree
 import markdown_write
@@ -160,7 +159,7 @@ type Options {
     Document(
       front_matter: front.text,
       front_matter_kind: front.kind,
-      held: Held(own_settings(self), flat, markdown_tree.grow(flat, self, lines))
+      held: Held(self, flat, markdown_tree.grow(flat, self, lines))
     )
   }
 
@@ -364,11 +363,6 @@ fn is_vouched(node: Node, text: String) -> Bool {
   node.vouched.text == text and text != ""
 }
 
-// What the program vouched for, in a memory of its own.
-fn own_word(node: Node) -> Vouched {
-  Vouched(own(node.vouched.text))
-}
-
 @trusted(html)
 fn html_of(node: Node) -> String {
   node.vouched.text
@@ -412,7 +406,7 @@ type Document {
   // ---- looking
 
   fn root(self) -> Node {
-    own_tree(self.held.root)
+    self.held.root
   }
 
   // Every node of a kind, in the order of the text.
@@ -444,7 +438,7 @@ type Document {
   // `change` gets every node, the inner ones first, and gives the one that
   // goes in its place.
   fn map(self, change: fn(Node) -> Node) -> Document {
-    self.with_own(markdown_tree.map(self.held.root, change))
+    self.with_root(markdown_tree.map(self.held.root, change))
   }
 
   // The same, for one kind of node: a renderer of your own.
@@ -467,12 +461,7 @@ type Document {
   }
 
   fn with_root(self, root: Node) -> Document {
-    self.with_own(own_tree(root))
-  }
-
-  private fn with_own(self, root: Node) -> Document {
-    let nothing = markdown_read.Flat("", [], [], markdown_read.Prepared([], ""))
-    Document(own(self.front_matter), self.front_matter_kind, Held(own_settings(self.held.set), nothing, root, true))
+    Document(self.front_matter, self.front_matter_kind, Held(self.held.set, self.held.flat, root, true))
   }
 
   private fn flat(self) -> markdown_read.Flat {
