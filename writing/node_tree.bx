@@ -705,12 +705,12 @@ private fn is_bracketed(s: String, from: Int, to: Int) -> Bool {
   from > 0 and s.byte(from - 1) == 60 and to < s.len() and s.byte(to) == 62
 }
 
-private fn side_name(n: Int) -> String {
+private fn side_name(n: Int) -> markdown.Side {
   match n {
-    1 -> "left"
-    2 -> "center"
-    3 -> "right"
-    _ -> ""
+    1 -> markdown.Left
+    2 -> markdown.Center
+    3 -> markdown.Right
+    _ -> markdown.AsItIs
   }
 }
 
@@ -1271,12 +1271,12 @@ fn row_part(row: markdown.Node) -> Int {
   row.header ? 0 : row.footer ? 2 : 1
 }
 
-private fn side(align: String) -> Int {
+private fn side(align: markdown.Side) -> Int {
   match align {
-    "left" -> 1
-    "center" -> 2
-    "right" -> 3
-    _ -> 0
+    Left -> 1
+    Center -> 2
+    Right -> 3
+    AsItIs -> 0
   }
 }
 

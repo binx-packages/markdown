@@ -921,18 +921,18 @@ private type Page {
 
     // The line under the head, or the first one, says how the cells that
     // start there are aligned, with a `:` at the ends of its parts.
-    var sides: List[String] = List.filled(x.len(), "")
+    var sides: List[markdown.Side] = List.filled(x.len(), markdown.AsItIs)
     for cell in cells {
-      sides[cell.column] = cell.align != "" ? cell.align : sides[cell.column]
+      sides[cell.column] = cell.align != markdown.AsItIs ? cell.align : sides[cell.column]
     }
     var start = 0
     for c in 1..x.len() {
       if canvas[y[head]][x[c]] == "+" {
         let align = sides[start]
-        if align == "left" or align == "center" {
+        if align == markdown.Left or align == markdown.Center {
           canvas[y[head]][x[start] + 1] = ":"
         }
-        if align == "right" or align == "center" {
+        if align == markdown.Right or align == markdown.Center {
           canvas[y[head]][x[c] - 1] = ":"
         }
         start = c
@@ -988,8 +988,8 @@ private type Page {
     for k in 0..header.children.len() {
       let wide = widths[k] <= self.set.table_width ? widths[k] : 3
       let align = header.children[k].align
-      let left = align == "left" or align == "center" ? ":" : "-"
-      let right = align == "right" or align == "center" ? ":" : "-"
+      let left = align == markdown.Left or align == markdown.Center ? ":" : "-"
+      let right = align == markdown.Right or align == markdown.Center ? ":" : "-"
       line += " " + left + "-".repeat(wide - 2) + right + " |"
     }
     line
@@ -1088,7 +1088,7 @@ private type Place {
   rows: Int
   columns: Int
   lines: List[String]
-  align: String
+  align: markdown.Side
 }
 
 // Where each column or row starts, and where the last one ends.

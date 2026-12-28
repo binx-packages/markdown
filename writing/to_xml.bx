@@ -142,7 +142,7 @@ private fn details(n: markdown.Node, grid: Bool) -> String {
     Footnote -> attribute("label", n.text)
     FootnoteRef -> attribute("label", n.text)
     Row -> grid ? attribute("section", n.header ? "header" : n.footer ? "footer" : "body") : ""
-    Cell -> some("align", n.align) + (grid ? attribute("colspan", "{n.columns}") + attribute("rowspan", "{n.rows}") : "")
+    Cell -> some("align", n.align.text()) + (grid ? attribute("colspan", "{n.columns}") + attribute("rowspan", "{n.rows}") : "")
     Own -> attribute("text", n.text)
     _ -> ""
   }

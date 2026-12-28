@@ -374,7 +374,7 @@ A `markdown.Node` has these fields. Each kind uses the ones that make sense for 
 | `start` | `NumberedList` | Its first number |
 | `loose` | lists, `Meaning` | Its items are paragraphs |
 | `checked` | `Item` | A `Bool?`: `none` without a box |
-| `align` | `Cell` | `left`, `center`, `right`, or nothing |
+| `align` | `Cell` | `"left"`, `"center"`, `"right"`, or `""` for nothing: a list your editor knows |
 | `header`, `footer` | `Row` | It's in the table's head, or in a drawn table's foot |
 | `columns`, `rows` | `Cell` | How many it takes in a drawn table |
 | `wide` | `Math` | Written between two `$$` |

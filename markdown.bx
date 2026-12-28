@@ -38,6 +38,14 @@ enum CjkBreaks {
   Beside           // and beside one
 }
 
+// Where the text of a table's cell stands.
+enum Side {
+  AsItIs = ""
+  Left = "left"
+  Center = "center"
+  Right = "right"
+}
+
 type Options {
   // ---- GitHub's additions, on unless you say otherwise
 
@@ -478,7 +486,7 @@ type Node {
   start: Int = 1               // NumberedList
   loose: Bool = false          // the lists and Meaning: paragraphs inside
   checked: Bool? = none        // Item: its box, when it has one
-  align: String = ""           // Cell: left, center, right
+  align: Side = AsItIs         // Cell
   header: Bool = false         // Row
   wide: Bool = false           // Math: on a line of its own
 
