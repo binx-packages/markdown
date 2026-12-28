@@ -1,5 +1,5 @@
 /*
-  markdown_grid.bx: tables drawn with `+---+`, whose cells hold blocks and may
+  reading/grid_table.bx: tables drawn with `+---+`, whose cells hold blocks and may
   take several columns or rows. An inner part of the markdown package: use
   `import markdown`.
 
@@ -18,8 +18,8 @@
     - the cells' blocks
 */
 
-import markdown_blocks.{BLOCK_TAGS, after_quote, blocks, eat, skip, space, trim_end}
-import markdown_flat.{
+import reading.block_reader.{BLOCK_TAGS, after_quote, blocks, eat, skip, space, trim_end}
+import reading.flat_document.{
   A,
   ALERT,
   AT_BLANKS,
@@ -51,7 +51,7 @@ import markdown_flat.{
   TABLE,
   WIDTH,
 }
-import markdown_links.{char_at, char_width, hex5, record}
+import reading.link_table.{char_at, char_width, hex5, record}
 
 // ================================================================ the drawing's lines
 

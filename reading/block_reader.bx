@@ -1,5 +1,5 @@
 /*
-  markdown_blocks.bx: a text's lines into blocks, as CommonMark's
+  reading/block_reader.bx: a text's lines into blocks, as CommonMark's
   specification says in its appendix. An inner part of the markdown package:
   use `import markdown`.
 
@@ -18,10 +18,10 @@
     - blocks: one line after the other
 */
 
-import markdown_grid.{grid_line, is_border, is_grid}
-import markdown_links.{definitions_end}
-import markdown_own.{rule_ends, rule_starts}
-import markdown_flat.{
+import reading.grid_table.{grid_line, is_border, is_grid}
+import reading.link_table.{definitions_end}
+import reading.own_marks.{rule_ends, rule_starts}
+import reading.flat_document.{
   A,
   ALERT,
   B,
@@ -776,7 +776,7 @@ private fn box(s: String, i: Int, end: Int) -> Int {
 }
 
 /*
-  The blocks of a text whose every line ends with "\n", as markdown_flat
+  The blocks of a text whose every line ends with "\n", as flat_document
   describes them. `o` is the settings, `tags` is BLOCK_TAGS, and `widths` the
   table WIDTHS.
 */

@@ -1,5 +1,5 @@
 /*
-  markdown_xml.bx: a tree as XML, for programs in other languages. An inner
+  writing/to_xml.bx: a tree as XML, for programs in other languages. An inner
   part of the markdown package: use `import markdown`.
 
   The names are those of CommonMark.dtd, and comrak's for what isn't in it.

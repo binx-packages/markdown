@@ -1,5 +1,5 @@
 /*
-  markdown_inlines.bx: the text of each block into pieces: words, bold,
+  reading/inline_reader.bx: the text of each block into pieces: words, bold,
   links, code. An inner part of the markdown package: use `import markdown`.
 
   `inlines` reads each block's text once, from one special character to the
@@ -14,7 +14,7 @@
     - inlines
 */
 
-import markdown_blocks.{
+import reading.block_reader.{
   is_cdata,
   is_digit,
   is_letter,
@@ -24,8 +24,8 @@ import markdown_blocks.{
   tag_end,
   trim_end,
 }
-import markdown_own.{found_at}
-import markdown_flat.{
+import reading.own_marks.{found_at}
+import reading.flat_document.{
   AUTO,
   CELL,
   CHAR,
@@ -90,8 +90,8 @@ import markdown_flat.{
   WIDTH,
   WWW,
 }
-import markdown_html.{part_equal}
-import markdown_links.{
+import writing.to_html.{part_equal}
+import reading.link_table.{
   address_end,
   bare_address,
   char_at,

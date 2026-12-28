@@ -1,5 +1,5 @@
 /*
-  markdown_tables.bx: the names and characters Markdown needs to know. An
+  tables/characters.bx: the names and characters Markdown needs to know. An
   inner part of the markdown package. Written by tools/tables.py: change
   that, not this file.
 

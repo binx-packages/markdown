@@ -8,7 +8,7 @@ Questions and open-ended ideas go to the [discussions board](https://github.com/
 
 ## Pull requests
 
-Every change comes with a test, and `./test.sh` passes: it runs the tests, every example of the CommonMark and GitHub specifications among them, and requires every line of the package to run. A change to the reader comes with a run of `interop/compare.sh`, which compares with comrak on random texts. `markdown_tables.bx` is written by `tools/tables.py`: change that, not the file. Format with `binx fmt`, and say what changed in the README. A change that touches speed comes with `binx bench bench/markdown_bench.bx` numbers before and after.
+Every change comes with a test, and `./test.sh` passes: it runs the tests, every example of the CommonMark and GitHub specifications among them, and requires every line of the package to run. A change to the reader comes with a run of `interop/compare.sh`, which compares with comrak on random texts. `tables/characters.bx` is written by `tools/tables.py`: change that, not the file. Format with `binx fmt`, and say what changed in the README. A change that touches speed comes with `binx bench bench/markdown_bench.bx` numbers before and after.
 
 For anything bigger than a fix, open an issue first. One pull request per change.
 

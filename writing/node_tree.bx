@@ -1,5 +1,5 @@
 /*
-  markdown_tree.bx: blocks and pieces into a tree of nodes, and back. An
+  writing/node_tree.bx: blocks and pieces into a tree of nodes, and back. An
   inner part of the markdown package: use `import markdown`.
 
   A changed tree becomes blocks and pieces again, so one place writes all
@@ -12,7 +12,7 @@
 */
 
 import markdown
-import markdown_flat.{
+import reading.flat_document.{
   A,
   ALERT,
   AUTO,
@@ -93,12 +93,12 @@ import markdown_flat.{
   WIDTH,
   WWW,
 }
-import markdown_blocks.{name_end, tag_end}
-import markdown_html.{is_filtered, is_safe, next_part, part_end, part_equal, utf8}
-import markdown_inlines.{AT_FIRST, AT_REFS}
-import markdown_read.{Flat, Prepared, guard, id_of, prepare, with_contents, with_ids}
-import markdown_tables.{EMOJI, ENTITIES}
-import markdown_text.{after_fence, before_signs, ticks_after, ticks_before, unescaped, without_tags}
+import reading.block_reader.{name_end, tag_end}
+import writing.to_html.{is_filtered, is_safe, next_part, part_end, part_equal, utf8}
+import reading.inline_reader.{AT_FIRST, AT_REFS}
+import reading.steps.{Flat, Prepared, guard, id_of, prepare, with_contents, with_ids}
+import tables.characters.{EMOJI, ENTITIES}
+import writing.to_text.{after_fence, before_signs, ticks_after, ticks_before, unescaped, without_tags}
 
 // ================================================================ a tree from blocks and pieces
 

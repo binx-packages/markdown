@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes markdown_tables.bx: python3 tools/tables.py <folder>
+"""Writes tables/characters.bx: python3 tools/tables.py <folder>
 
 The folder holds CaseFolding.txt, UnicodeData.txt and EastAsianWidth.txt (the
 Unicode Character Database, https://www.unicode.org/Public/17.0.0/ucd/) and
@@ -13,10 +13,10 @@ import pathlib
 import sys
 
 folder = pathlib.Path(sys.argv[1])
-out = pathlib.Path(__file__).resolve().parent.parent / "markdown_tables.bx"
+out = pathlib.Path(__file__).resolve().parent.parent / "tables/characters.bx"
 
 HEAD = """/*
-  markdown_tables.bx: the names and characters Markdown needs to know. An
+  tables/characters.bx: the names and characters Markdown needs to know. An
   inner part of the markdown package. Written by tools/tables.py: change
   that, not this file.
 

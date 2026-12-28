@@ -15,12 +15,12 @@
     - a document
 */
 
-import markdown_flat
-import markdown_read
-import markdown_text
-import markdown_tree
-import markdown_write
-import markdown_xml
+import reading.flat_document
+import reading.steps
+import writing.to_text
+import writing.node_tree
+import writing.to_markdown
+import writing.to_xml
 
 // ================================================================ settings
 
@@ -132,20 +132,20 @@ type Options {
   // A visitor's text as HTML that is safe in a page.
   @trusted(html)
   fn html(self, text: String) -> String {
-    written(self, markdown_read.prepare(self, visitor(self), false), text, false)
+    written(self, steps.prepare(self, visitor(self), false), text, false)
   }
 
   // One line, without the paragraph around it: a title, a button.
   @trusted(html)
   fn inline(self, text: String) -> String {
-    written(self, markdown_read.prepare(self, visitor(self), true), text, true)
+    written(self, steps.prepare(self, visitor(self), true), text, true)
   }
 
   // A text of your own: its HTML stays, and its links lead anywhere.
   @html(text)
   @trusted(html)
   fn trusted_html(self, text: String) -> String {
-    written(self, markdown_read.prepare(self, author(self), false), text, false)
+    written(self, steps.prepare(self, author(self), false), text, false)
   }
 
   // The words without their marks.
@@ -167,12 +167,12 @@ type Options {
 
   // The text as a tree, to look through and to change.
   fn parse(self, text: String) -> Document {
-    document(self, markdown_read.prepare(self, visitor(self), false), text)
+    document(self, steps.prepare(self, visitor(self), false), text)
   }
 
   @html(text)
   fn parse_trusted(self, text: String) -> Document {
-    document(self, markdown_read.prepare(self, author(self), false), text)
+    document(self, steps.prepare(self, author(self), false), text)
   }
 }
 
@@ -187,9 +187,9 @@ type Options {
 */
 type Ready {
   options: Options
-  visitor: markdown_read.Prepared
-  line: markdown_read.Prepared
-  author: markdown_read.Prepared
+  visitor: steps.Prepared
+  line: steps.Prepared
+  author: steps.Prepared
 
   @trusted(html)
   fn html(self, text: String) -> String {
@@ -232,9 +232,9 @@ type Ready {
 fn with(options: Options) -> Ready {
   Ready(
     options: options,
-    visitor: markdown_read.prepare(options, visitor(options), false),
-    line: markdown_read.prepare(options, visitor(options), true),
-    author: markdown_read.prepare(options, author(options), false)
+    visitor: steps.prepare(options, visitor(options), false),
+    line: steps.prepare(options, visitor(options), true),
+    author: steps.prepare(options, author(options), false)
   )
 }
 
@@ -251,24 +251,24 @@ private fn author(set: Options) -> Int {
 // What the program's own functions give are nodes, so a text with some goes
 // through the tree.
 @trusted(html)
-private fn written(set: Options, how: markdown_read.Prepared, text: String, inline: Bool) -> String {
-  let flat = flattened(set, how, markdown_read.clean(text), inline)
+private fn written(set: Options, how: steps.Prepared, text: String, inline: Bool) -> String {
+  let flat = flattened(set, how, steps.clean(text), inline)
   if set.marks.len() + set.blocks.len() == 0 {
-    return markdown_read.write(flat)
+    return steps.write(flat)
   }
-  let root = markdown_tree.grow(flat, set)
-  markdown_read.write(markdown_tree.lower_as(root, set, how.numbers[markdown_flat.O_RAW], inline))
+  let root = node_tree.grow(flat, set)
+  steps.write(node_tree.lower_as(root, set, how.numbers[flat_document.O_RAW], inline))
 }
 
-private fn document(set: Options, how: markdown_read.Prepared, text: String) -> Document {
-  let clean = markdown_read.clean(text)
-  let front = set.front_matter ? markdown_read.front_matter(clean) : markdown_read.Front()
+private fn document(set: Options, how: steps.Prepared, text: String) -> Document {
+  let clean = steps.clean(text)
+  let front = set.front_matter ? steps.front_matter(clean) : steps.Front()
   let flat = flattened(set, how, clean, false)
   let held = Held(
     set: set,
     flat: flat,
-    root: markdown_tree.grow(flat, set),
-    marks: markdown_text.line_marks(flat.text),
+    root: node_tree.grow(flat, set),
+    marks: to_text.line_marks(flat.text),
     before: clean.slice(0, front.size).split("\n").len() - 1,
     size: clean.len() - front.size,
     changed: set.marks.len() + set.blocks.len() > 0
@@ -277,12 +277,12 @@ private fn document(set: Options, how: markdown_read.Prepared, text: String) -> 
 }
 
 // The steps before the HTML.
-private fn flattened(set: Options, how: markdown_read.Prepared, text: String, inline: Bool) -> markdown_read.Flat {
+private fn flattened(set: Options, how: steps.Prepared, text: String, inline: Bool) -> steps.Flat {
   if text.len() > set.max_size {
-    return markdown_read.too_big(text, how)
+    return steps.too_big(text, how)
   }
-  let front = set.front_matter and not inline ? markdown_read.front_matter(text).size : 0
-  markdown_read.read(front > 0 ? text.slice(front, text.len()) : text, set, how, inline)
+  let front = set.front_matter and not inline ? steps.front_matter(text).size : 0
+  steps.read(front > 0 ? text.slice(front, text.len()) : text, set, how, inline)
 }
 
 // ================================================================ ready-made settings
@@ -367,7 +367,7 @@ fn html(text: String) -> String {
   if text.len() >= SMALL {
     return Options().html(text)
   }
-  markdown_read.write(markdown_read.read_usual(markdown_read.clean(text), markdown_read.usual(false), false))
+  steps.write(steps.read_usual(steps.clean(text), steps.usual(false), false))
 }
 
 @trusted(html)
@@ -375,7 +375,7 @@ fn inline(text: String) -> String {
   if text.len() >= SMALL {
     return Options().inline(text)
   }
-  markdown_read.write(markdown_read.read_usual(markdown_read.clean(text), markdown_read.usual(true), true))
+  steps.write(steps.read_usual(steps.clean(text), steps.usual(true), true))
 }
 
 @html(text)
@@ -402,7 +402,7 @@ fn parse(text: String) -> Document {
 
 // A visitor's words inside your own Markdown: nothing in them is a mark.
 fn escape(text: String) -> String {
-  markdown_write.escaped(text)
+  to_markdown.escaped(text)
 }
 
 // ================================================================ the tree
@@ -496,7 +496,7 @@ type Node {
 
   // Its words, without marks; an image's are the ones that stand for it.
   fn plain(self) -> String {
-    markdown_tree.words(self)
+    node_tree.words(self)
   }
 }
 
@@ -540,7 +540,7 @@ fn html_of(node: Node) -> String {
 
 private type Held {
   set: Options
-  flat: markdown_read.Flat
+  flat: steps.Flat
   root: Node
 
   // To find a line in the text, how many were cut off before it, and how long
@@ -561,8 +561,8 @@ private type Held {
     if node.to == 0 {
       return Place()
     }
-    let from = markdown_text.place(self.flat.text, self.marks, markdown_tree.given(self.flat.moved, self.size, node.from))
-    let to = markdown_text.place(self.flat.text, self.marks, markdown_tree.given(self.flat.moved, self.size, node.to - 1))
+    let from = to_text.place(self.flat.text, self.marks, node_tree.given(self.flat.moved, self.size, node.from))
+    let to = to_text.place(self.flat.text, self.marks, node_tree.given(self.flat.moved, self.size, node.to - 1))
     Place(
       line: (from >> 32) + self.before,
       column: from & 0xFFFFFFFF,
@@ -588,22 +588,22 @@ type Document {
 
   @trusted(html)
   fn html(self) -> String {
-    markdown_read.write(self.flat())
+    steps.write(self.flat())
   }
 
   fn text(self) -> String {
     let f = self.flat()
-    markdown_read.words_of(f, 0, f.blocks[f.blocks.len() - markdown_flat.FOOT])
+    steps.words_of(f, 0, f.blocks[f.blocks.len() - flat_document.FOOT])
   }
 
   // The first words of its paragraphs, `max` characters at most.
   fn excerpt(self, max: Int) -> String {
-    markdown_read.excerpt(self.flat(), max, self.held.set.excerpt_end)
+    steps.excerpt(self.flat(), max, self.held.set.excerpt_end)
   }
 
   fn markdown(self) -> String {
     let front = self.front_matter_kind == "toml" ? "+++" : "---"
-    let body = markdown_write.document(
+    let body = to_markdown.document(
       self.held.root,
       self.held.set,
       self.held.flat.text
@@ -613,7 +613,7 @@ type Document {
 
   // The tree as XML, for a program in another language.
   fn xml(self) -> String {
-    markdown_xml.document(self.held.root, self.held.set.positions, fn(n) => self.place(n))
+    to_xml.document(self.held.root, self.held.set.positions, fn(n) => self.place(n))
   }
 
   // ---- looking
@@ -630,7 +630,7 @@ type Document {
 
   // Every node of a kind, in the order of the text.
   fn nodes(self, kind: Kind) -> List[Node] {
-    markdown_tree.collect(self.held.root, kind)
+    node_tree.collect(self.held.root, kind)
   }
 
   fn links(self) -> List[Node] {
@@ -642,14 +642,14 @@ type Document {
   }
 
   // Each heading's level, id and words.
-  fn headings(self) -> List[markdown_read.Title] {
-    markdown_read.titles(self.flat())
+  fn headings(self) -> List[steps.Title] {
+    steps.titles(self.flat())
   }
 
   // The headings as lists of links. They need `heading_ids`.
   @trusted(html)
   fn toc(self) -> String {
-    markdown_read.contents(self.flat(), self.held.set.toc_from, self.held.set.toc_to)
+    steps.contents(self.flat(), self.held.set.toc_from, self.held.set.toc_to)
   }
 
   // ---- changing: each gives a new document
@@ -657,7 +657,7 @@ type Document {
   // `change` gets every node, the inner ones first, and gives the one that
   // goes in its place.
   fn map(self, change: fn(Node) -> Node) -> Document {
-    self.with_root(markdown_tree.map(self.held.root, change))
+    self.with_root(node_tree.map(self.held.root, change))
   }
 
   // The same, for one kind of node: a renderer of your own.
@@ -683,8 +683,8 @@ type Document {
     Document(self.front_matter, self.front_matter_kind, self.held.with_root(root))
   }
 
-  private fn flat(self) -> markdown_read.Flat {
-    self.held.changed ? markdown_tree.lower(self.held.root, self.held.set) : self.held.flat
+  private fn flat(self) -> steps.Flat {
+    self.held.changed ? node_tree.lower(self.held.root, self.held.set) : self.held.flat
   }
 }
 

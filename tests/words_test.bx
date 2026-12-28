@@ -3,48 +3,48 @@
 */
 
 import markdown
-import markdown_flat
-import markdown_html
-import markdown_read
-import markdown_words
+import reading.flat_document
+import writing.to_html
+import reading.steps
+import writing.html_tags
 
 fn word(n: Int) -> String {
-  let first = markdown_read.first_numbers(markdown_words.LENGTHS)
-  let at = markdown_flat.O_WORDS + n
-  markdown_words.TAGS.slice(first[at], first[at + 1])
+  let first = steps.first_numbers(html_tags.LENGTHS)
+  let at = flat_document.O_WORDS + n
+  html_tags.TAGS.slice(first[at], first[at + 1])
 }
 
 fn test_the_tags_are_where_their_names_say() {
-  let first = markdown_read.first_numbers(markdown_words.LENGTHS)
-  assert_eq(first.len(), markdown_flat.O_WORDS + markdown_words.WORDS + 1)
-  assert_eq(first[markdown_flat.O_WORDS + markdown_words.W_BREAK], markdown_words.TAGS.len())
-  for k in 0..markdown_flat.O_WORDS {
+  let first = steps.first_numbers(html_tags.LENGTHS)
+  assert_eq(first.len(), flat_document.O_WORDS + html_tags.WORDS + 1)
+  assert_eq(first[flat_document.O_WORDS + html_tags.W_BREAK], html_tags.TAGS.len())
+  for k in 0..flat_document.O_WORDS {
     assert_eq(first[k], 0)
   }
-  assert_eq(word(markdown_words.W_NONE), "")
-  assert_eq(word(markdown_words.W_P), "<p>")
-  assert_eq(word(markdown_words.W_QUOTE_END), "</blockquote>\n")
-  assert_eq(word(markdown_words.W_BOX), "<input disabled=\"\" type=\"checkbox\"> ")
-  assert_eq(word(markdown_words.W_PRE_END), "</code></pre>\n")
-  assert_eq(word(markdown_words.W_TABLE_END), "</table>\n")
-  assert_eq(word(markdown_words.W_CENTER), " align=\"center\"")
-  assert_eq(word(markdown_words.W_DD_END), "</dd>\n")
-  assert_eq(word(markdown_words.W_MAILTO), "mailto:")
-  assert_eq(word(markdown_words.W_SPOIL_END), "</span>")
-  assert_eq(word(markdown_words.W_BACK_SUP), "<sup class=\"footnote-ref\">")
-  assert_eq(word(markdown_words.W_APOS), "&#x27;")
-  assert_eq(word(markdown_words.W_SPACES), "    ")
+  assert_eq(word(html_tags.W_NONE), "")
+  assert_eq(word(html_tags.W_P), "<p>")
+  assert_eq(word(html_tags.W_QUOTE_END), "</blockquote>\n")
+  assert_eq(word(html_tags.W_BOX), "<input disabled=\"\" type=\"checkbox\"> ")
+  assert_eq(word(html_tags.W_PRE_END), "</code></pre>\n")
+  assert_eq(word(html_tags.W_TABLE_END), "</table>\n")
+  assert_eq(word(html_tags.W_CENTER), " align=\"center\"")
+  assert_eq(word(html_tags.W_DD_END), "</dd>\n")
+  assert_eq(word(html_tags.W_MAILTO), "mailto:")
+  assert_eq(word(html_tags.W_SPOIL_END), "</span>")
+  assert_eq(word(html_tags.W_BACK_SUP), "<sup class=\"footnote-ref\">")
+  assert_eq(word(html_tags.W_APOS), "&#x27;")
+  assert_eq(word(html_tags.W_SPACES), "    ")
 }
 
 fn test_names_as_numbers() {
-  assert_eq(markdown_html.name_number("data", 0, 4), markdown_html.DATA)
-  assert_eq(markdown_html.name_number("ARIA", 0, 4), markdown_html.ARIA)
+  assert_eq(to_html.name_number("data", 0, 4), to_html.DATA)
+  assert_eq(to_html.name_number("ARIA", 0, 4), to_html.ARIA)
 }
 
 fn test_a_character_as_bytes() {
   var out: List[String] = []
   for c in [65, 233, 0x20AC, 0x1F600] {
-    var q = markdown_html.utf8(c)
+    var q = to_html.utf8(c)
     var bytes: List[Byte] = []
     while q > 0 {
       bytes.push(q & 255)
@@ -57,61 +57,61 @@ fn test_a_character_as_bytes() {
 
 fn test_the_words_are_numbered_in_order() {
   let all = [
-    markdown_words.W_NONE, markdown_words.W_P, markdown_words.W_P_END, markdown_words.W_QUOTE,
-    markdown_words.W_QUOTE_END, markdown_words.W_UL, markdown_words.W_UL_END, markdown_words.W_OL,
-    markdown_words.W_OL_START, markdown_words.W_OL_END, markdown_words.W_LI,
-    markdown_words.W_LI_END, markdown_words.W_BOX, markdown_words.W_BOX_ON, markdown_words.W_H,
-    markdown_words.W_H_END, markdown_words.W_CLOSE, markdown_words.W_CLOSE_LINE,
-    markdown_words.W_PRE, markdown_words.W_PRE_LANG, markdown_words.W_PRE_END,
-    markdown_words.W_MATH, markdown_words.W_MATH_END, markdown_words.W_TABLE,
-    markdown_words.W_THEAD_END, markdown_words.W_TBODY, markdown_words.W_TBODY_END,
-    markdown_words.W_TABLE_END, markdown_words.W_TR, markdown_words.W_TR_END, markdown_words.W_TH,
-    markdown_words.W_TH_END, markdown_words.W_TD, markdown_words.W_TD_END, markdown_words.W_LEFT,
-    markdown_words.W_CENTER, markdown_words.W_RIGHT, markdown_words.W_DL, markdown_words.W_DL_END,
-    markdown_words.W_DT, markdown_words.W_DT_END, markdown_words.W_DD, markdown_words.W_DD_END,
-    markdown_words.W_CODE, markdown_words.W_CODE_END, markdown_words.W_A, markdown_words.W_HREF,
-    markdown_words.W_A_END, markdown_words.W_QUOTED, markdown_words.W_TITLE, markdown_words.W_IMG,
-    markdown_words.W_ALT, markdown_words.W_MAILTO, markdown_words.W_HTTP,
-    markdown_words.W_SPAN_MATH, markdown_words.W_SPAN_WIDE, markdown_words.W_SPAN_END,
-    markdown_words.W_EM, markdown_words.W_EM_END, markdown_words.W_STRONG,
-    markdown_words.W_STRONG_END, markdown_words.W_DEL, markdown_words.W_DEL_END,
-    markdown_words.W_SUB, markdown_words.W_SUB_END, markdown_words.W_SUP, markdown_words.W_SUP_END,
-    markdown_words.W_MARK, markdown_words.W_MARK_END, markdown_words.W_INS,
-    markdown_words.W_INS_END, markdown_words.W_UNDER, markdown_words.W_UNDER_END,
-    markdown_words.W_SPOIL, markdown_words.W_SPOIL_END, markdown_words.W_REF,
-    markdown_words.W_REF_ID, markdown_words.W_REF_NUMBER, markdown_words.W_REF_END,
-    markdown_words.W_FN, markdown_words.W_FNREF, markdown_words.W_NOTES,
-    markdown_words.W_NOTES_END, markdown_words.W_NOTE, markdown_words.W_BACK,
-    markdown_words.W_BACK_CLASS, markdown_words.W_BACK_LABEL, markdown_words.W_BACK_END,
-    markdown_words.W_BACK_SUP, markdown_words.W_ALERT, markdown_words.W_ALERT_TITLE,
-    markdown_words.W_CLASS, markdown_words.W_ID, markdown_words.W_AMP, markdown_words.W_LT,
-    markdown_words.W_GT, markdown_words.W_QUOT, markdown_words.W_APOS, markdown_words.W_SPACES,
-    markdown_words.W_TABLE_ONLY,
-    markdown_words.W_THEAD,
-    markdown_words.W_TFOOT,
-    markdown_words.W_TFOOT_END,
-    markdown_words.W_COLUMNS,
-    markdown_words.W_ROWS,
-    markdown_words.W_DIV,
-    markdown_words.W_SUBTEXT,
-    markdown_words.W_SUBTEXT_END,
-    markdown_words.W_PRE_CODE,
-    markdown_words.W_END_TAG,
-    markdown_words.W_CODE_ONLY,
-    markdown_words.W_BREAK, markdown_words.W_RULE, markdown_words.W_SOFT, markdown_words.W_SLASH,
-    markdown_words.W_LANGUAGE, markdown_words.W_PREFIX, markdown_words.W_LINK_MORE,
-    markdown_words.W_AWAY_MORE, markdown_words.W_ANCHOR, markdown_words.W_ANCHOR_END,
-    markdown_words.W_ARROW, markdown_words.W_BACK_WORDS, markdown_words.W_QUOTE_1,
-    markdown_words.W_QUOTE_2, markdown_words.W_QUOTE_3, markdown_words.W_QUOTE_4,
-    markdown_words.W_NAME_1, markdown_words.W_NAME_2, markdown_words.W_NAME_3,
-    markdown_words.W_NAME_4, markdown_words.W_NAME_5, markdown_words.W_ALERT_1,
-    markdown_words.W_ALERT_2, markdown_words.W_ALERT_3, markdown_words.W_ALERT_4,
-    markdown_words.W_ALERT_5,
+    html_tags.W_NONE, html_tags.W_P, html_tags.W_P_END, html_tags.W_QUOTE,
+    html_tags.W_QUOTE_END, html_tags.W_UL, html_tags.W_UL_END, html_tags.W_OL,
+    html_tags.W_OL_START, html_tags.W_OL_END, html_tags.W_LI,
+    html_tags.W_LI_END, html_tags.W_BOX, html_tags.W_BOX_ON, html_tags.W_H,
+    html_tags.W_H_END, html_tags.W_CLOSE, html_tags.W_CLOSE_LINE,
+    html_tags.W_PRE, html_tags.W_PRE_LANG, html_tags.W_PRE_END,
+    html_tags.W_MATH, html_tags.W_MATH_END, html_tags.W_TABLE,
+    html_tags.W_THEAD_END, html_tags.W_TBODY, html_tags.W_TBODY_END,
+    html_tags.W_TABLE_END, html_tags.W_TR, html_tags.W_TR_END, html_tags.W_TH,
+    html_tags.W_TH_END, html_tags.W_TD, html_tags.W_TD_END, html_tags.W_LEFT,
+    html_tags.W_CENTER, html_tags.W_RIGHT, html_tags.W_DL, html_tags.W_DL_END,
+    html_tags.W_DT, html_tags.W_DT_END, html_tags.W_DD, html_tags.W_DD_END,
+    html_tags.W_CODE, html_tags.W_CODE_END, html_tags.W_A, html_tags.W_HREF,
+    html_tags.W_A_END, html_tags.W_QUOTED, html_tags.W_TITLE, html_tags.W_IMG,
+    html_tags.W_ALT, html_tags.W_MAILTO, html_tags.W_HTTP,
+    html_tags.W_SPAN_MATH, html_tags.W_SPAN_WIDE, html_tags.W_SPAN_END,
+    html_tags.W_EM, html_tags.W_EM_END, html_tags.W_STRONG,
+    html_tags.W_STRONG_END, html_tags.W_DEL, html_tags.W_DEL_END,
+    html_tags.W_SUB, html_tags.W_SUB_END, html_tags.W_SUP, html_tags.W_SUP_END,
+    html_tags.W_MARK, html_tags.W_MARK_END, html_tags.W_INS,
+    html_tags.W_INS_END, html_tags.W_UNDER, html_tags.W_UNDER_END,
+    html_tags.W_SPOIL, html_tags.W_SPOIL_END, html_tags.W_REF,
+    html_tags.W_REF_ID, html_tags.W_REF_NUMBER, html_tags.W_REF_END,
+    html_tags.W_FN, html_tags.W_FNREF, html_tags.W_NOTES,
+    html_tags.W_NOTES_END, html_tags.W_NOTE, html_tags.W_BACK,
+    html_tags.W_BACK_CLASS, html_tags.W_BACK_LABEL, html_tags.W_BACK_END,
+    html_tags.W_BACK_SUP, html_tags.W_ALERT, html_tags.W_ALERT_TITLE,
+    html_tags.W_CLASS, html_tags.W_ID, html_tags.W_AMP, html_tags.W_LT,
+    html_tags.W_GT, html_tags.W_QUOT, html_tags.W_APOS, html_tags.W_SPACES,
+    html_tags.W_TABLE_ONLY,
+    html_tags.W_THEAD,
+    html_tags.W_TFOOT,
+    html_tags.W_TFOOT_END,
+    html_tags.W_COLUMNS,
+    html_tags.W_ROWS,
+    html_tags.W_DIV,
+    html_tags.W_SUBTEXT,
+    html_tags.W_SUBTEXT_END,
+    html_tags.W_PRE_CODE,
+    html_tags.W_END_TAG,
+    html_tags.W_CODE_ONLY,
+    html_tags.W_BREAK, html_tags.W_RULE, html_tags.W_SOFT, html_tags.W_SLASH,
+    html_tags.W_LANGUAGE, html_tags.W_PREFIX, html_tags.W_LINK_MORE,
+    html_tags.W_AWAY_MORE, html_tags.W_ANCHOR, html_tags.W_ANCHOR_END,
+    html_tags.W_ARROW, html_tags.W_BACK_WORDS, html_tags.W_QUOTE_1,
+    html_tags.W_QUOTE_2, html_tags.W_QUOTE_3, html_tags.W_QUOTE_4,
+    html_tags.W_NAME_1, html_tags.W_NAME_2, html_tags.W_NAME_3,
+    html_tags.W_NAME_4, html_tags.W_NAME_5, html_tags.W_ALERT_1,
+    html_tags.W_ALERT_2, html_tags.W_ALERT_3, html_tags.W_ALERT_4,
+    html_tags.W_ALERT_5,
   ]
   for k in 0..all.len() {
     assert_eq(all[k], k)
   }
-  assert_eq(all.len(), markdown_words.WORDS)
+  assert_eq(all.len(), html_tags.WORDS)
 }
 
 // ================================================================ the settings as numbers
@@ -119,26 +119,26 @@ fn test_the_words_are_numbered_in_order() {
 // What `html(text)` starts from is what the settings would have given.
 fn test_the_usual_numbers() {
   for inline in [false, true] {
-    let slow = markdown_read.prepare(markdown.Options(), 0, inline)
-    let quick = markdown_read.usual(inline)
+    let slow = steps.prepare(markdown.Options(), 0, inline)
+    let quick = steps.usual(inline)
     assert_eq(quick.words, slow.words)
     var numbers = quick.numbers
-    numbers[markdown_flat.O_SEED] = slow.numbers[markdown_flat.O_SEED]
+    numbers[flat_document.O_SEED] = slow.numbers[flat_document.O_SEED]
     assert_eq(numbers, slow.numbers)
   }
 }
 
 // The numbers that aren't CommonMark's.
 fn one(set: markdown.Options) -> List[Int] {
-  let plain = markdown_read.numbers(markdown.commonmark(), 0, false)
-  let other = markdown_read.numbers(set, 0, false)
+  let plain = steps.numbers(markdown.commonmark(), 0, false)
+  let other = steps.numbers(set, 0, false)
   var changed: List[Int] = []
-  for k in markdown_flat.O_TABLES..markdown_flat.O_SCHEMES {
-    if plain[k] != other[k] and k != markdown_flat.O_SEED {
+  for k in flat_document.O_TABLES..flat_document.O_SCHEMES {
+    if plain[k] != other[k] and k != flat_document.O_SEED {
       changed.push(k)
     }
   }
-  for k in markdown_flat.O_ANCHORS..markdown_flat.O_RULES {
+  for k in flat_document.O_ANCHORS..flat_document.O_RULES {
     if plain[k] != other[k] {
       changed.push(k)
     }
@@ -152,126 +152,126 @@ fn test_each_setting_has_its_number() {
   let off = markdown.commonmark()
   var set = off
   set.tables = true
-  assert_eq(one(set), [markdown_flat.O_TABLES])
+  assert_eq(one(set), [flat_document.O_TABLES])
   set.tables = false
   set.strikethrough = true
-  assert_eq(one(set), [markdown_flat.O_STRIKE])
+  assert_eq(one(set), [flat_document.O_STRIKE])
   set.strikethrough = false
   set.tasks = true
-  assert_eq(one(set), [markdown_flat.O_TASKS])
+  assert_eq(one(set), [flat_document.O_TASKS])
   set.tasks = false
   set.autolinks = true
-  assert_eq(one(set), [markdown_flat.O_AUTOLINKS])
+  assert_eq(one(set), [flat_document.O_AUTOLINKS])
   set.autolinks = false
   set.footnotes = true
-  assert_eq(one(set), [markdown_flat.O_NOTES])
+  assert_eq(one(set), [flat_document.O_NOTES])
   set.footnotes = false
   set.definitions = true
-  assert_eq(one(set), [markdown_flat.O_DEFINITIONS])
+  assert_eq(one(set), [flat_document.O_DEFINITIONS])
   set.definitions = false
   set.alerts = true
-  assert_eq(one(set), [markdown_flat.O_ALERTS])
+  assert_eq(one(set), [flat_document.O_ALERTS])
   set.alerts = false
   set.smart = true
-  assert_eq(one(set), [markdown_flat.O_SMART])
+  assert_eq(one(set), [flat_document.O_SMART])
   set.smart = false
   set.attributes = true
-  assert_eq(one(set), [markdown_flat.O_ATTRIBUTES])
+  assert_eq(one(set), [flat_document.O_ATTRIBUTES])
   set.attributes = false
   set.math = true
-  assert_eq(one(set), [markdown_flat.O_MATH])
+  assert_eq(one(set), [flat_document.O_MATH])
   set.math = false
   set.emoji = true
-  assert_eq(one(set), [markdown_flat.O_EMOJI])
+  assert_eq(one(set), [flat_document.O_EMOJI])
   set.emoji = false
   set.superscript = true
-  assert_eq(one(set), [markdown_flat.O_SUP])
+  assert_eq(one(set), [flat_document.O_SUP])
   set.superscript = false
   set.subscript = true
-  assert_eq(one(set), [markdown_flat.O_SUB])
+  assert_eq(one(set), [flat_document.O_SUB])
   set.subscript = false
   set.highlight = true
-  assert_eq(one(set), [markdown_flat.O_MARK])
+  assert_eq(one(set), [flat_document.O_MARK])
   set.highlight = false
   set.insert = true
-  assert_eq(one(set), [markdown_flat.O_INS])
+  assert_eq(one(set), [flat_document.O_INS])
   set.insert = false
   set.underline = true
-  assert_eq(one(set), [markdown_flat.O_UNDER])
+  assert_eq(one(set), [flat_document.O_UNDER])
   set.underline = false
   set.spoilers = true
-  assert_eq(one(set), [markdown_flat.O_SPOIL])
+  assert_eq(one(set), [flat_document.O_SPOIL])
   set.spoilers = false
   set.wikilinks = true
-  assert_eq(one(set), [markdown_flat.O_WIKI])
+  assert_eq(one(set), [flat_document.O_WIKI])
   set.wikilinks = false
   set.hard_breaks = true
-  assert_eq(one(set), [markdown_flat.O_HARD])
+  assert_eq(one(set), [flat_document.O_HARD])
   set.hard_breaks = false
   set.anchors = true
-  assert_eq(one(set), [markdown_flat.O_ANCHORS])
+  assert_eq(one(set), [flat_document.O_ANCHORS])
   set.anchors = false
   set.fenced_quotes = true
-  assert_eq(one(set), [markdown_flat.O_FENCED])
+  assert_eq(one(set), [flat_document.O_FENCED])
   set.fenced_quotes = false
   set.inline_footnotes = true
-  assert_eq(one(set), [markdown_flat.O_NOTES, markdown_flat.O_INNER_NOTES])
+  assert_eq(one(set), [flat_document.O_NOTES, flat_document.O_INNER_NOTES])
   set.inline_footnotes = false
   set.subtext = true
-  assert_eq(one(set), [markdown_flat.O_SUBTEXT])
+  assert_eq(one(set), [flat_document.O_SUBTEXT])
   set.subtext = false
   set.greentext = true
-  assert_eq(one(set), [markdown_flat.O_GREEN])
+  assert_eq(one(set), [flat_document.O_GREEN])
   set.greentext = false
   set.directives = true
-  assert_eq(one(set), [markdown_flat.O_DIVS])
+  assert_eq(one(set), [flat_document.O_DIVS])
   set.directives = false
   set.latex_math = true
-  assert_eq(one(set), [markdown_flat.O_LATEX])
+  assert_eq(one(set), [flat_document.O_LATEX])
   set.latex_math = false
   set.grid_tables = true
-  assert_eq(one(set), [markdown_flat.O_GRIDS])
+  assert_eq(one(set), [flat_document.O_GRIDS])
   set.grid_tables = false
   set.markdown_in_html = true
-  assert_eq(one(set), [markdown_flat.O_BOXES])
+  assert_eq(one(set), [flat_document.O_BOXES])
   set.markdown_in_html = false
   set.cjk_spaces = true
-  assert_eq(one(set), [markdown_flat.O_CJK_SPACES])
+  assert_eq(one(set), [flat_document.O_CJK_SPACES])
   set.cjk_spaces = false
   set.cjk_emphasis = true
-  assert_eq(one(set), [markdown_flat.O_CJK_MARKS])
+  assert_eq(one(set), [flat_document.O_CJK_MARKS])
   set.cjk_emphasis = false
   set.cjk_breaks = markdown.Between
-  assert_eq(one(set), [markdown_flat.O_CJK_BREAKS])
+  assert_eq(one(set), [flat_document.O_CJK_BREAKS])
   set.cjk_breaks = markdown.Keep
   set.xhtml = false
-  assert_eq(one(set), [markdown_flat.O_XHTML])
+  assert_eq(one(set), [flat_document.O_XHTML])
   set.xhtml = true
   set.max_nesting = 7
-  assert_eq(one(set), [markdown_flat.O_DEPTH])
+  assert_eq(one(set), [flat_document.O_DEPTH])
   set.max_nesting = off.max_nesting
   set.max_cells = 7
-  assert_eq(one(set), [markdown_flat.O_CELLS])
+  assert_eq(one(set), [flat_document.O_CELLS])
   set.max_cells = off.max_cells
   set.max_growth = 7
-  assert_eq(one(set), [markdown_flat.O_GROWTH])
+  assert_eq(one(set), [flat_document.O_GROWTH])
   set.max_growth = off.max_growth
   set.max_parentheses = 7
-  assert_eq(one(set), [markdown_flat.O_PARENS])
+  assert_eq(one(set), [flat_document.O_PARENS])
   set.max_parentheses = off.max_parentheses
 }
 
 // An end comes right after its start: the tree counts on it.
 fn test_ends_follow_their_starts() {
   let starts = [
-    markdown_flat.LINK, markdown_flat.IMAGE, markdown_flat.EM, markdown_flat.STRONG, markdown_flat.DEL,
-    markdown_flat.SUB, markdown_flat.SUP, markdown_flat.MARK, markdown_flat.INS, markdown_flat.UNDER,
-    markdown_flat.SPOIL,
+    flat_document.LINK, flat_document.IMAGE, flat_document.EM, flat_document.STRONG, flat_document.DEL,
+    flat_document.SUB, flat_document.SUP, flat_document.MARK, flat_document.INS, flat_document.UNDER,
+    flat_document.SPOIL,
   ]
   let ends = [
-    markdown_flat.LINK_END, markdown_flat.IMAGE_END, markdown_flat.EM_END, markdown_flat.STRONG_END,
-    markdown_flat.DEL_END, markdown_flat.SUB_END, markdown_flat.SUP_END, markdown_flat.MARK_END,
-    markdown_flat.INS_END, markdown_flat.UNDER_END, markdown_flat.SPOIL_END,
+    flat_document.LINK_END, flat_document.IMAGE_END, flat_document.EM_END, flat_document.STRONG_END,
+    flat_document.DEL_END, flat_document.SUB_END, flat_document.SUP_END, flat_document.MARK_END,
+    flat_document.INS_END, flat_document.UNDER_END, flat_document.SPOIL_END,
   ]
   for k in 0..starts.len() {
     assert_eq(ends[k], starts[k] + 1)
@@ -280,9 +280,9 @@ fn test_ends_follow_their_starts() {
 
 // The parts at the end of the list of blocks.
 fn test_the_foot_of_the_blocks() {
-  let b = markdown_read.one_block("a", markdown_flat.PARA)
-  assert_eq(markdown_flat.FOOT, markdown_flat.AT_LINES)
-  for at in [markdown_flat.AT_LINES, markdown_flat.AT_BLANKS, markdown_flat.AT_END] {
-    assert_eq(b[b.len() - at], markdown_flat.WIDTH)
+  let b = steps.one_block("a", flat_document.PARA)
+  assert_eq(flat_document.FOOT, flat_document.AT_LINES)
+  for at in [flat_document.AT_LINES, flat_document.AT_BLANKS, flat_document.AT_END] {
+    assert_eq(b[b.len() - at], flat_document.WIDTH)
   }
 }

@@ -3,8 +3,8 @@
 */
 
 import markdown
-import markdown_blocks
-import markdown_write
+import reading.block_reader
+import writing.to_markdown
 
 fn html(text: String) -> String {
   markdown.html(text)
@@ -13,8 +13,8 @@ fn html(text: String) -> String {
 // ================================================================ blocks
 
 fn test_a_line_without_its_end() {
-  assert_eq(markdown_blocks.line_end("Montréal", 0, 9), 9)
-  assert_eq(markdown_blocks.line_end("a\nb", 0, 3), 1)
+  assert_eq(block_reader.line_end("Montréal", 0, 9), 9)
+  assert_eq(block_reader.line_end("a\nb", 0, 3), 1)
 }
 
 fn test_tags_that_are_not_blocks() {
@@ -175,7 +175,7 @@ fn test_marks_side_by_side() {
 }
 
 fn test_words_at_the_end() {
-  assert_eq(markdown_write.same("ww", 0, "www"), false)
-  assert_eq(markdown_write.same("a WWW.", 2, "www"), true)
-  assert_eq(markdown_write.safe_start("", true, markdown.Options()), "")
+  assert_eq(to_markdown.same("ww", 0, "www"), false)
+  assert_eq(to_markdown.same("a WWW.", 2, "www"), true)
+  assert_eq(to_markdown.safe_start("", true, markdown.Options()), "")
 }

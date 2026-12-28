@@ -1,14 +1,14 @@
 /*
-  markdown_flat.bx: how a document is kept while it's read and written. An
+  reading/flat_document.bx: how a document is kept while it's read and written. An
   inner part of the markdown package: use `import markdown`.
 
   A text goes through four steps, and each gives plain lists of numbers
   that point into the text, which costs far less than a value per word:
 
-    markdown_blocks   the text's lines -> blocks (paragraphs, lists...)
-    markdown_links    `[label]: address` lines -> a table of labels
-    markdown_inlines  each block's text -> pieces (words, bold, links...)
-    markdown_html     blocks and pieces -> HTML
+    block_reader   the text's lines -> blocks (paragraphs, lists...)
+    link_table    `[label]: address` lines -> a table of labels
+    inline_reader  each block's text -> pieces (words, bold, links...)
+    to_html     blocks and pieces -> HTML
 
   Contents:
     - blocks
@@ -55,7 +55,7 @@
              TABLE    how many columns; START is their alignments in lines
              ROW      1 for the header, how many cells it has
              CELL     0 to 3: none, left, center, right; 1 in the header
-             GRID     a table drawn with `+---+`, until `markdown_grid` makes
+             GRID     a table drawn with `+---+`, until `grid_table` makes
                       its rows; START is its plan in lines
 
     While reading, D of a block that holds others is how long the line is
@@ -229,9 +229,9 @@ let O_CJK_SPACES = 297
 let O_CJK_MARKS = 298
 
 // Where the program's own blocks and the marks it found start further on, 0
-// for none: see markdown_own.
+// for none: see own_marks.
 let O_RULES = 299
 let O_FOUND = 300
 
-// Where each word of markdown_words starts, and where the last one ends.
+// Where each word of html_tags starts, and where the last one ends.
 let O_WORDS = 301

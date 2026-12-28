@@ -1,5 +1,5 @@
 /*
-  markdown_read.bx: the steps from a text to its HTML, one after the other.
+  reading/steps.bx: the steps from a text to its HTML, one after the other.
   An inner part of the markdown package: use `import markdown`.
 
   Contents:
@@ -12,10 +12,10 @@
 */
 
 import markdown
-import markdown_blocks.{BLOCK_TAGS, blocks, trim_end}
-import markdown_grid.{expand}
-import markdown_own.{found, rule_numbers}
-import markdown_flat.{
+import reading.block_reader.{BLOCK_TAGS, blocks, trim_end}
+import reading.grid_table.{expand}
+import reading.own_marks.{found, rule_numbers}
+import reading.flat_document.{
   A,
   AT_BLANKS,
   B,
@@ -55,8 +55,8 @@ import markdown_flat.{
   START,
   WIDTH,
 }
-import markdown_html.{flat_strong, html, name_number, next_part, notes_in_order, part_end}
-import markdown_inlines.{
+import writing.to_html.{flat_strong, html, name_number, next_part, notes_in_order, part_end}
+import reading.inline_reader.{
   AT_INNER,
   AT_AND,
   AT_BANG,
@@ -77,10 +77,10 @@ import markdown_inlines.{
   braces_end,
   inlines,
 }
-import markdown_links.{AT_LINKS, char_width, definitions}
-import markdown_tables.{EMOJI, ENTITIES, FOLD, PUNCT, WIDTHS}
-import markdown_text.{guarded, is_plain, one_space, plain, slug, unescaped, without_quotes}
-import markdown_words.{LENGTHS, TAGS, USUAL, USUAL_LENGTHS, W_BREAK, WORDS}
+import reading.link_table.{AT_LINKS, char_width, definitions}
+import tables.characters.{EMOJI, ENTITIES, FOLD, PUNCT, WIDTHS}
+import writing.to_text.{guarded, is_plain, one_space, plain, slug, unescaped, without_quotes}
+import writing.html_tags.{LENGTHS, TAGS, USUAL, USUAL_LENGTHS, W_BREAK, WORDS}
 import math
 
 // ================================================================ the settings as numbers
@@ -113,7 +113,7 @@ fn first_numbers(lengths: String) -> List[Int] {
 }
 
 /*
-  The settings, as markdown_flat numbers them. `raw` says what to do with
+  The settings, as flat_document numbers them. `raw` says what to do with
   HTML: 0 and 1 for a visitor's (written as text, left out), 2 and 3 for the
   program's own (as it is, or without GitHub's list of bad tags), which may
   also link anywhere.
@@ -344,7 +344,7 @@ private fn attribute(name: String, value: String) -> String {
   value == "" ? "" : " {name}=\"{safe(value)}\""
 }
 
-// What the settings say, in the order of markdown_words after TAGS. What
+// What the settings say, in the order of html_tags after TAGS. What
 // only a setting that's off would use is left out: it stays empty.
 private fn own_words(set: markdown.Options) -> List[String] {
   let end = set.xhtml ? " />" : ">"
@@ -426,7 +426,7 @@ type Flat {
   how: Prepared
 
   // Where the lines that were added to the text come from (see Grown in
-  // markdown_grid), and what the program made of its own marks.
+  // grid_table), and what the program made of its own marks.
   moved: List[Int] = []
   own: List[markdown.Node] = []
 }

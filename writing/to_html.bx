@@ -1,5 +1,5 @@
 /*
-  markdown_html.bx: blocks and pieces into HTML. An inner part of the
+  writing/to_html.bx: blocks and pieces into HTML. An inner part of the
   markdown package: use `import markdown`.
 
   `html` goes through the blocks and their pieces once. For each it lines up
@@ -16,7 +16,7 @@
     - html
 */
 
-import markdown_blocks.{
+import reading.block_reader.{
   is_digit,
   is_letter,
   is_space,
@@ -24,7 +24,7 @@ import markdown_blocks.{
   skip,
   tag_name,
 }
-import markdown_flat.{
+import reading.flat_document.{
   A,
   ALERT,
   AUTO,
@@ -98,7 +98,7 @@ import markdown_flat.{
   WIDTH,
   WWW,
 }
-import markdown_inlines.{
+import reading.inline_reader.{
   AT_FIRST,
   AT_REFS,
   entity,
@@ -106,7 +106,7 @@ import markdown_inlines.{
   is_punct,
   value_end,
 }
-import markdown_words.{
+import writing.html_tags.{
   W_A,
   W_ALERT,
   W_ALERT_1,
@@ -218,7 +218,7 @@ import markdown_words.{
 
 /*
   An order is one number: what to do, and two more numbers, mostly where a
-  text starts and ends. A word's number (markdown_words) is an order too.
+  text starts and ends. A word's number (html_tags) is an order too.
 */
 let RAW = 1            // the text as it is
 let ESCAPED = 2        // `<`, `>`, `&` and `"` written for HTML

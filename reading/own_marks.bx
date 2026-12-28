@@ -1,5 +1,5 @@
 /*
-  markdown_own.bx: what a program adds to the language: marks in a sentence,
+  reading/own_marks.bx: what a program adds to the language: marks in a sentence,
   such as `@ana`, and blocks between two lines, such as `???`. An inner part
   of the markdown package: use `import markdown`.
 
@@ -14,8 +14,8 @@
 */
 
 import markdown
-import markdown_flat.{CELL, DT, END, FOOT, HEADING, KIND, O_FOUND, O_RULES, PARA, START, SUBTEXT, WIDTH}
-import markdown_inlines.{AT_MINE}
+import reading.flat_document.{CELL, DT, END, FOOT, HEADING, KIND, O_FOUND, O_RULES, PARA, START, SUBTEXT, WIDTH}
+import reading.inline_reader.{AT_MINE}
 
 // ================================================================ the program's blocks, as numbers
 

@@ -1,9 +1,9 @@
 /*
-  markdown_words.bx: every tag that the HTML is made of, by number. An inner
+  writing/html_tags.bx: every tag that the HTML is made of, by number. An inner
   part of the markdown package: use `import markdown`.
 
-  `html` (in markdown_html) is built like a number-crunching loop, which
-  can't hold texts. So all of them go in one text, joined by `markdown_read`,
+  `html` (in to_html) is built like a number-crunching loop, which
+  can't hold texts. So all of them go in one text, joined by `steps`,
   and the loop knows where each one starts. The names and the texts below
   are in the same order; `words_test.bx` checks it.
 */

@@ -1,5 +1,5 @@
 /*
-  markdown_links.bx: the lines `[label]: address "title"`, and the table
+  reading/link_table.bx: the lines `[label]: address "title"`, and the table
   that finds a label's address. An inner part of the markdown package: use
   `import markdown`.
 
@@ -10,8 +10,8 @@
     - the table
 */
 
-import markdown_blocks.{is_space, skip}
-import markdown_flat.{
+import reading.block_reader.{is_space, skip}
+import reading.flat_document.{
   B,
   C,
   END,
@@ -316,7 +316,7 @@ fn label_number(s: String, from: Int, to: Int, seed: Int, fold: String) -> Int {
     slots     a label's number, and 1 + its link, or minus the block of its
               footnote (2 each); 0 for a free one
 
-  and at the end where each part starts, as in markdown_flat. `more` has
+  and at the end where each part starts, as in flat_document. `more` has
   definitions from outside the text: label, address, start and end of each.
 */
 let AT_LINKS = 3

@@ -1,5 +1,5 @@
 /*
-  markdown_write.bx: a tree as Markdown again, the same way everywhere. An
+  writing/to_markdown.bx: a tree as Markdown again, the same way everywhere. An
   inner part of the markdown package: use `import markdown`.
 
   Contents:
@@ -9,15 +9,15 @@
 */
 
 import markdown
-import markdown_blocks.{BLOCK_TAGS, html_ends, html_kind, is_letter, name_end, skip}
-import markdown_flat.{O_RAW}
-import markdown_grid.{width_of}
-import markdown_inlines.{entity_end, goes_away, is_punct, last_char}
-import markdown_links.{char_at, char_width}
-import markdown_read.{Prepared, write}
-import markdown_tables.{FOLD, PUNCT, WIDTHS}
-import markdown_text.{guarded, slug}
-import markdown_tree.{attributes, collect, is_inline, lower_with, prepare_tree, row_part}
+import reading.block_reader.{BLOCK_TAGS, html_ends, html_kind, is_letter, name_end, skip}
+import reading.flat_document.{O_RAW}
+import reading.grid_table.{width_of}
+import reading.inline_reader.{entity_end, goes_away, is_punct, last_char}
+import reading.link_table.{char_at, char_width}
+import reading.steps.{Prepared, write}
+import tables.characters.{FOLD, PUNCT, WIDTHS}
+import writing.to_text.{guarded, slug}
+import writing.node_tree.{attributes, collect, is_inline, lower_with, prepare_tree, row_part}
 
 // ================================================================ words: what needs a `\`
 

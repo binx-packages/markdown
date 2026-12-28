@@ -1,5 +1,5 @@
 /*
-  markdown_text.bx: a document's words without its marks, and names made of
+  writing/to_text.bx: a document's words without its marks, and names made of
   them. An inner part of the markdown package: use `import markdown`.
 
   Contents:
@@ -8,7 +8,7 @@
     - texts with some bytes changed
 */
 
-import markdown_flat.{
+import reading.flat_document.{
   AT_BLANKS,
   AUTO,
   CELL,
@@ -43,11 +43,11 @@ import markdown_flat.{
   WIDTH,
   WWW,
 }
-import markdown_blocks.{skip}
-import markdown_html.{is_filtered, utf8}
-import markdown_inlines.{AT_FIRST, AT_REFS, char_kind, entity, entity_end, is_punct, value_end}
-import markdown_links.{FOLDED, char_at, char_width, record, small}
-import markdown_words.{W_QUOTE_1}
+import reading.block_reader.{skip}
+import writing.to_html.{is_filtered, utf8}
+import reading.inline_reader.{AT_FIRST, AT_REFS, char_kind, entity, entity_end, is_punct, value_end}
+import reading.link_table.{FOLDED, char_at, char_width, record, small}
+import writing.html_tags.{W_QUOTE_1}
 
 // ================================================================ plain text
 
