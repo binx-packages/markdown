@@ -169,9 +169,9 @@ fn test_where_nodes_stand() {
 
 let XML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE document SYSTEM \"CommonMark.dtd\">\n"
 
-// Nearly every kind of node, in testdata/tree.md
+// Nearly every kind of node, in tests/data/tree.md
 fn test_a_tree_as_xml() -> ! {
-  assert_eq(markdown.everything().parse(fs.read("testdata/tree.md")).xml(), fs.read("testdata/tree.xml"))
+  assert_eq(markdown.everything().parse(fs.read("tests/data/tree.md")).xml(), fs.read("tests/data/tree.xml"))
 }
 
 fn test_xml_with_places() {

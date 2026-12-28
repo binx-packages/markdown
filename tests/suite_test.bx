@@ -46,7 +46,7 @@ fn examples(path: String) -> List[Example]! {
   out
 }
 
-// The files under testdata/ are ours to trust.
+// The files under tests/data/ are ours to trust.
 @trusted(html)
 fn mine(text: String) -> String {
   text
@@ -84,34 +84,34 @@ fn named(e: Example) -> markdown.Options {
 // ================================================================ the HTML
 
 fn test_every_example_of_commonmark() -> ! {
-  let all = examples("testdata/commonmark/spec.txt")
+  let all = examples("tests/data/commonmark/spec.txt")
   assert_eq(all.len(), 652)
   assert_eq(wrong(all, fn(e) => markdown.commonmark()), [])
 }
 
 fn test_every_example_of_github() -> ! {
-  let all = examples("testdata/gfm/spec.txt")
+  let all = examples("tests/data/gfm/spec.txt")
   assert_eq(all.len(), 672)
   assert_eq(wrong(all, named), [])
 }
 
 fn test_cmarks_own_tests() -> ! {
-  assert_eq(wrong(examples("testdata/cmark/regression.txt"), fn(e) => markdown.commonmark()), [])
+  assert_eq(wrong(examples("tests/data/cmark/regression.txt"), fn(e) => markdown.commonmark()), [])
 
   var smart = markdown.commonmark()
   smart.smart = true
-  assert_eq(wrong(examples("testdata/cmark/smart.txt"), fn(e) => smart), [])
+  assert_eq(wrong(examples("tests/data/cmark/smart.txt"), fn(e) => smart), [])
 }
 
 fn test_cmark_gfms_own_tests() -> ! {
-  assert_eq(wrong(examples("testdata/gfm/regression.txt"), named), [])
+  assert_eq(wrong(examples("tests/data/gfm/regression.txt"), named), [])
 
   // This file has the box's attributes in another order than the
   // specification, whose order the package follows, and one example that
   // cmark-gfm itself doesn't check.
   let set = markdown.Options(footnotes: true, filter_tags: true, nested_bold: false)
   var checked: List[Example] = []
-  for e in examples("testdata/gfm/extensions.txt") {
+  for e in examples("tests/data/gfm/extensions.txt") {
     if not e.html.contains("IGNORE") {
       var one = e
       one.html = e.html
@@ -129,7 +129,7 @@ fn test_cmark_gfms_own_tests() -> ! {
 fn everywhere() -> List[Example]! {
   var out: List[Example] = []
   for path in ["commonmark/spec", "gfm/spec", "cmark/regression", "cmark/smart", "gfm/regression", "gfm/extensions"] {
-    for e in examples("testdata/{path}.txt") {
+    for e in examples("tests/data/{path}.txt") {
       out.push(e)
     }
   }

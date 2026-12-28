@@ -24,7 +24,7 @@ fn time(name: &str, calls: u32, work: impl Fn() -> usize) {
 }
 
 fn spec() -> String {
-    std::fs::read_to_string("testdata/commonmark/spec.txt").unwrap()
+    std::fs::read_to_string("tests/data/commonmark/spec.txt").unwrap()
 }
 
 fn pulldown(text: &str, options: Options) -> usize {

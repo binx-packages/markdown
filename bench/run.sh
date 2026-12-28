@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 for turn in 1 2 3; do
   echo "== turn $turn"
-  binx bench markdown_bench.bx
+  binx bench bench/markdown_bench.bx
   (cd bench/go && go test -bench . -benchtime 1s | grep Benchmark)
   bench/rust/target/release/markdownbench
 done

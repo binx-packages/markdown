@@ -12,7 +12,7 @@ import markdown
 let COMMENT = "Bonjour **Montréal**, voici [un lien](https://montreal.ca) et du `code`."
 
 private fn spec() -> String {
-  fs.read("testdata/commonmark/spec.txt") catch ""
+  fs.read("tests/data/commonmark/spec.txt") catch ""
 }
 
 // Only CommonMark.

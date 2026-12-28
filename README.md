@@ -620,4 +620,4 @@ While the package was made, the other syntax was compared with comrak too: 20,00
 
 ## License
 
-[Apache License 2.0](LICENSE). The specifications and tests in `testdata/` have their own licenses: see [NOTICE](NOTICE).
+[Apache License 2.0](LICENSE). The specifications and tests in `tests/data/` have their own licenses: see [NOTICE](NOTICE).

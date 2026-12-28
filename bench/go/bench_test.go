@@ -21,7 +21,7 @@ var plain = goldmark.New()
 var github = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 func spec(b *testing.B) []byte {
-	t, err := os.ReadFile("../../testdata/commonmark/spec.txt")
+	t, err := os.ReadFile("../../tests/data/commonmark/spec.txt")
 	if err != nil {
 		b.Fatal(err)
 	}
