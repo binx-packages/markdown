@@ -5,6 +5,7 @@
   The first ones are cmark's (test/pathological_tests.py), written again.
 */
 
+import http
 import markdown
 import time
 
@@ -125,4 +126,29 @@ fn test_the_output_has_a_limit_too() {
     let size = set.html(c.text).len()
     assert_eq("{c.name}: {size < c.text.len() * 40 + 200_000}", "{c.name}: true")
   }
+}
+
+// A visitor's body may hold bytes that aren't text. None stops the program.
+fn test_bytes_that_are_not_text() {
+  for broken in [[255], [240, 159], [195], [0xC3, 0x28], [0xED, 0xA0, 0x80], [128]] {
+    let bad = http.bytes("".to_bytes() + (Bytes.from_list(broken) ?? "".to_bytes()), "").body
+    for text in ["[" + bad + "]", "*" + bad, bad + "*a*", "# " + bad, "`" + bad, "| " + bad + " |\n|-|\n"] {
+      assert(markdown.html(text).contains("�"), text)
+      let _ = markdown.inline(text)
+      let _ = markdown.text(text)
+      let _ = markdown.format(text)
+      let _ = markdown.excerpt(text, 2)
+      assert(markdown.escape(text).contains("�"))
+    }
+  }
+}
+
+// A visitor's words that begin with a tab or four spaces aren't a block of code.
+fn test_escape_what_begins_with_spaces() {
+  for start in ["", " ", "   ", "    ", "\t", "  \t", "        "] {
+    let page = markdown.html("Un mot :\n\n" + markdown.escape(start + "l'été *très* chaud"))
+    assert(not page.contains("<code>"), page)
+    assert(page.contains("*très*"), page)
+  }
+  assert_eq(markdown.escape("  a"), "  a")
 }

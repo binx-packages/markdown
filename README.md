@@ -519,6 +519,7 @@ Use the settings the file is read with: `markdown.github().format(text)`, and `f
 - **Links.** The scheme is checked after `&#106;`, `\` and the like are read, so `java&#115;cript:` is seen for what it is.
 - **Tags with Markdown.** With `markdown_in_html` on, a visitor's `<div markdown="1">` still comes out as text, and what's in it as Markdown.
 - **Attributes.** With `attributes` on, `onclick` and `style` are left out, whatever case they're written in.
+- **Bytes that aren't text.** `req.body` may hold some. Each one comes out as `�`.
 - **Ids.** A visitor's heading can take an id your page uses. Set an `id_prefix` when you show their headings with ids.
 
 A page made of several visitors' texts with footnotes needs a different `id_prefix` for each, or their footnotes have the same ids.

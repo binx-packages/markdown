@@ -438,7 +438,8 @@ type Flat {
   put before a file's text goes away.
 */
 fn clean(text: String) -> String {
-  var s = text
+  // A visitor's body may hold bytes that aren't text: each becomes a mark.
+  var s = text.to_bytes().to_string_lossy()
   if s.len() > 2 and s.byte(0) == 0xEF and s.byte(1) == 0xBB and s.byte(2) == 0xBF {
     s = s.slice(3, s.len())
   }

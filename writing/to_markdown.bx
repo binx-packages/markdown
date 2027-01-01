@@ -129,9 +129,23 @@ private fn slashed(s: String, set: markdown.Options, before: Int, after: Int, li
 }
 
 // Every mark of a text with a `\`, for Markdown with any settings.
-fn escaped(text: String) -> String {
+fn escaped(given: String) -> String {
+  let text = given.to_bytes().to_string_lossy()
   var out: List[Byte] = []
-  for i in 0..text.len() {
+
+  // A tab or four spaces first would begin a block of code: the first is written by its
+  // number then, and is a letter like any other.
+  var blank = 0
+  var tab = false
+  while blank < text.len() and (text.byte(blank) == 32 or text.byte(blank) == 9) {
+    tab = tab or text.byte(blank) == 9
+    blank += 1
+  }
+  let first = tab or blank > 3 ? 1 : 0
+  if first > 0 {
+    out.append("&#{text.byte(0)};".to_bytes())
+  }
+  for i in first..text.len() {
     let b = text.byte(i)
     if b == 10 or b == 13 {
       out.push(32)
